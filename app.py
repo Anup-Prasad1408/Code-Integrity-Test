@@ -1,545 +1,565 @@
 from __future__ import annotations
 
-import os
 import html
-from itertools import combinations
 from pathlib import Path
+from datetime import datetime
 
 import streamlit as st
 import plotly.graph_objects as go
-from dotenv import load_dotenv
 
 from utils.file_handler import (
-    MAX_FILE_SIZE, MAX_FILES_PER_BATCH, process_multiple_files,
-    create_source_archive, validate_and_process_file,
+    MAX_FILE_SIZE,
+    MAX_FILES_PER_BATCH,
+    process_multiple_files,
+    create_source_archive,
 )
-from engines.ast_engine import ASTEngine, compare_analyses
-from engines.stylometry_engine import StylometryEngine
-from engines.llm_engine import LLMEngine
-from analyzers.complexity import analyze_complexity
-from analyzers.risk_engine import calculate_risk
-from utils.reporting import build_pdf_report
+from utils.dashboard_metrics import calculate_workspace_metrics
+from utils.reporting import build_csv_inventory, build_json_manifest
 
-load_dotenv()
+st.set_page_config(
+    page_title="CodeAuditor · Integrity Workspace",
+    page_icon="🛡️",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
 
-def render_html_table(rows):
-    """Render tabular data without Streamlit's Pandas-backed dataframe widget."""
-    if not rows:
-        st.caption("No data to display.")
-        return
-    columns = list(rows[0].keys())
-    header = "".join(f"<th>{html.escape(str(col))}</th>" for col in columns)
-    body_rows = []
-    for row in rows:
-        cells = "".join(
-            f"<td>{html.escape(str(row.get(col, '')))}</td>" for col in columns
-        )
-        body_rows.append(f"<tr>{cells}</tr>")
-    table = (
-        '<div style="width:100%;overflow-x:auto;border:1px solid rgba(255,255,255,.10);'
-        'border-radius:10px;margin:.5rem 0 1rem;">'
-        '<table style="width:100%;border-collapse:collapse;font-size:.88rem;">'
-        f'<thead><tr>{header}</tr></thead><tbody>{"".join(body_rows)}</tbody>'
-        '</table></div>'
-    )
-    st.markdown(
-        "<style>"
-        "div[data-testid='stMarkdown'] table th{background:#202429;color:#f4f5f6;"
-        "text-align:left;padding:10px;border-bottom:1px solid #363b42;white-space:nowrap;}"
-        "div[data-testid='stMarkdown'] table td{padding:9px 10px;color:#d7d9dc;"
-        "border-bottom:1px solid rgba(255,255,255,.06);vertical-align:top;}"
-        "div[data-testid='stMarkdown'] table tr:last-child td{border-bottom:0;}"
-        "</style>" + table,
-        unsafe_allow_html=True,
-    )
+APP_ROOT = Path(__file__).resolve().parent
+PAGES = [
+    "⌂  Overview",
+    "⇧  Upload Workspace",
+    "◫  Analytics",
+    "▤  Reports & Exports",
+    "◇  Development Roadmap",
+    "⚙  Settings & About",
+]
 
-st.set_page_config(page_title="CodeAuditor · Student Code Integrity", page_icon="🛡️",
-                   layout="wide", initial_sidebar_state="expanded")
-
-CSS = """
-<style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
-:root{--bg:#0b0c0e;--panel:#141619;--line:rgba(255,255,255,.075);--muted:#858b94;--text:#f4f5f6;--green:#39d98a;--red:#f05252;--amber:#f4bd50}
-html,body,[class*="css"]{font-family:Inter,sans-serif}
-.stApp{background:radial-gradient(ellipse at 85% 0%,rgba(110,115,122,.16),transparent 32%),radial-gradient(ellipse at 15% 12%,rgba(44,49,55,.24),transparent 35%),#0b0c0e;color:var(--text)}
-[data-testid="stHeader"]{background:rgba(11,12,14,.65)}
-[data-testid="stSidebar"]{background:linear-gradient(180deg,#111316 0%,#0e1012 100%);border-right:1px solid var(--line)}
-[data-testid="stSidebar"] *{color:#d7d9dc}
-[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p{color:#9298a1}
-[data-testid="stSidebar"] [data-testid="stRadio"] label{padding:.42rem .55rem;border-radius:9px}
-[data-testid="stSidebar"] [data-testid="stRadio"] label:hover{background:#24272b}
-.block-container{max-width:1680px;padding-top:1.15rem;padding-bottom:2.5rem}
-.cia-brand{font-size:1.15rem;font-weight:800;letter-spacing:-.035em;color:#fff;margin:.35rem 0 .15rem}
-.cia-brand-sub{font-size:.72rem;color:#858b94;margin-bottom:1rem}
-.topline{display:flex;align-items:center;justify-content:space-between;gap:1rem;color:#8e949c;font-size:.78rem;margin:.15rem 0 1.15rem}
-.crumb strong{color:#e8e9eb;font-weight:600}
-.searchfake{background:rgba(255,255,255,.055);border:1px solid var(--line);border-radius:22px;padding:.55rem 1rem;min-width:250px;color:#8d939b}
-.hero{padding:.3rem 0 1.1rem;margin-bottom:.5rem}
-.hero-kicker{color:#9ba1a9;text-transform:uppercase;letter-spacing:.14em;font-size:.66rem;font-weight:700;margin-bottom:.45rem}
-.hero h1{color:#fff;font-size:clamp(1.65rem,3vw,2.25rem);line-height:1.1;letter-spacing:-.045em;margin:0 0 .35rem;font-weight:800}
-.hero p{color:#9298a1;font-size:.88rem;max-width:850px;margin:0;line-height:1.55}
-.section-heading{color:#f0f1f2;font-size:1rem;font-weight:700;letter-spacing:-.02em;margin:.35rem 0 .25rem}
-.section-caption{color:#858b94;font-size:.75rem;margin:0 0 .75rem}
-.dash-card,.metric-card{border:1px solid var(--line);background:linear-gradient(145deg,rgba(28,31,35,.96),rgba(18,20,23,.96));border-radius:16px;padding:1rem 1.05rem;box-shadow:0 12px 30px rgba(0,0,0,.16)}
-.metric-card{min-height:125px;position:relative;overflow:hidden}
-.metric-label{color:#9298a1;font-size:.73rem}
-.metric-value{color:#f5f6f7;font-size:1.65rem;line-height:1.2;font-weight:800;letter-spacing:-.045em;margin:.35rem 0 .2rem}
-.metric-foot{color:#858b94;font-size:.69rem}
-.metric-orb{position:absolute;right:-22px;top:-35px;width:110px;height:110px;border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.06),transparent 68%)}
-.pill{display:inline-block;border:1px solid var(--line);border-radius:30px;padding:.23rem .55rem;font-size:.65rem;color:#c6c9cd;background:rgba(255,255,255,.045)}
-.pill-green{color:#54dfa0;background:rgba(57,217,138,.09);border-color:rgba(57,217,138,.18)}
-.pill-red{color:#ff7777;background:rgba(240,82,82,.09);border-color:rgba(240,82,82,.2)}
-.pill-amber{color:#f4c86d;background:rgba(244,189,80,.09);border-color:rgba(244,189,80,.2)}
-.small-muted{color:#858b94;font-size:.75rem}
-.activity-row{display:flex;align-items:center;gap:.75rem;padding:.72rem 0;border-bottom:1px solid rgba(255,255,255,.055)}
-.activity-row:last-child{border-bottom:0}
-.activity-icon{width:34px;height:34px;border-radius:11px;display:flex;align-items:center;justify-content:center;background:#25292e;color:#e8eaed;flex-shrink:0}
-.activity-title{color:#eceef0;font-size:.77rem;font-weight:600}
-.activity-sub{color:#858b94;font-size:.66rem;margin-top:.15rem}
-.activity-right{margin-left:auto;text-align:right;font-size:.7rem;white-space:nowrap}
-.heatmap{display:grid;grid-template-columns:repeat(14,1fr);gap:4px;margin-top:.8rem}
-.heat{aspect-ratio:1;border-radius:3px;background:#25292d}
-.heat.l1{background:#454a50}.heat.l2{background:#777e85}.heat.l3{background:#b7bdc3}.heat.l4{background:#f1f3f4}
-.flow-row{display:flex;align-items:center;justify-content:space-between;gap:.5rem;margin:.55rem 0}
-.flow-node{background:#25292e;border:1px solid var(--line);border-radius:9px;padding:.5rem .6rem;color:#d8dadd;font-size:.68rem;text-align:center;flex:1}
-.flow-arrow{color:#777e85;font-size:1.1rem}
-div[data-testid="stMetric"]{background:#171a1e;border:1px solid var(--line);padding:.75rem .9rem;border-radius:13px}
-div[data-testid="stMetric"] label{color:#9298a1!important}
-div[data-testid="stMetric"] [data-testid="stMetricValue"]{color:#f5f6f7;font-weight:800}
-div.stButton>button,div.stDownloadButton>button{border-radius:10px;font-weight:600;border:1px solid #343940;background:#202429;color:#eceef0;transition:all .18s ease}
-div.stButton>button[kind="primary"]{background:#f04b18;border-color:#f04b18;color:white}
-div.stButton>button:hover,div.stDownloadButton>button:hover{border-color:#737b84;color:#fff;transform:translateY(-1px)}
-div.stButton>button[kind="primary"]:hover{background:#d93f12;border-color:#d93f12}
-[data-testid="stFileUploader"]{background:#171a1e;border:1px dashed #454b53;padding:.7rem;border-radius:14px}
-[data-baseweb="select"]>div,input,textarea{background:#191c20!important;color:#f2f3f4!important;border-color:#343940!important}
-[data-testid="stDataFrame"]{border:1px solid var(--line);border-radius:12px;overflow:hidden}
-hr{border-color:var(--line)}
-.footer{color:#686f78;font-size:.68rem;text-align:center;padding-top:1.3rem}
-@media(max-width:800px){.block-container{padding-left:1rem;padding-right:1rem}.searchfake{display:none}.metric-value{font-size:1.35rem}}
-</style>
-"""
-st.markdown(CSS, unsafe_allow_html=True)
-
-DEFAULTS = {"uploaded_files": [], "invalid_files": [], "analysis_results": {},
-            "comparisons": [], "upload_version": 0, "notice": ""}
-for key, value in DEFAULTS.items():
+DEFAULT_STATE = {
+    "uploaded_files": [],
+    "invalid_files": [],
+    "theme_light": False,
+    "nav_page": PAGES[0],
+    "last_upload_at": None,
+    "workspace_search": "",
+}
+for key, value in DEFAULT_STATE.items():
     if key not in st.session_state:
         st.session_state[key] = value
 
-LANGUAGES = ["Python", "JavaScript", "C"]
 
-def add_record(record):
-    existing = {item["id"]: item for item in st.session_state.uploaded_files}
-    existing[record["id"]] = record
-    st.session_state.uploaded_files = list(existing.values())
-    st.session_state.analysis_results.pop(record["id"], None)
+def esc(value: object) -> str:
+    return html.escape(str(value))
 
-def get_secret(name, fallback=""):
-    try:
-        return st.secrets.get(name, fallback)
-    except Exception:
-        return os.getenv(name, fallback)
 
-def render_sidebar():
+def inject_css(light: bool = False) -> None:
+    if light:
+        tokens = """
+        :root{--bg:#f2f4f5;--panel:#ffffff;--panel-2:#f8fafb;--line:rgba(28,36,43,.10);--text:#20272d;--muted:#68737c;--subtle:#85919a;--sidebar:#edf0f1;--sidebar-hover:#e3e8e9;--field:#fff;--shadow:0 14px 34px rgba(22,32,40,.07);--grid:rgba(40,55,65,.08)}
+        """
+        app_bg = "linear-gradient(135deg,#f4f6f7 0%,#eef1f2 100%)"
+        sidebar_bg = "linear-gradient(180deg,#f8fafb 0%,#edf0f1 100%)"
+    else:
+        tokens = """
+        :root{--bg:#0b0c0e;--panel:#141619;--panel-2:#191c20;--line:rgba(255,255,255,.075);--text:#f4f5f6;--muted:#9299a1;--subtle:#737b84;--sidebar:#101215;--sidebar-hover:#202429;--field:#191c20;--shadow:0 16px 42px rgba(0,0,0,.22);--grid:rgba(255,255,255,.065)}
+        """
+        app_bg = "radial-gradient(ellipse at 84% 0%,rgba(102,111,120,.15),transparent 32%),radial-gradient(ellipse at 15% 13%,rgba(47,54,61,.24),transparent 34%),#0b0c0e"
+        sidebar_bg = "linear-gradient(180deg,#111316 0%,#0e1012 100%)"
+
+    css = f"""
+    <style>
+    @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap');
+    {tokens}
+    html,body,[class*="css"]{{font-family:'DM Sans',sans-serif;color:var(--text)}}
+    .stApp{{background:{app_bg};color:var(--text)}}
+    [data-testid="stHeader"],[data-testid="stToolbar"],[data-testid="stDecoration"],[data-testid="stStatusWidget"]{{display:none!important;height:0!important;visibility:hidden!important}}
+    #MainMenu,footer{{visibility:hidden!important}}
+    [data-testid="stAppViewContainer"]{{background:transparent}}
+    [data-testid="stSidebar"]{{
+      background:{sidebar_bg};border-right:1px solid var(--line);width:76px!important;min-width:76px!important;max-width:76px!important;
+      overflow:visible!important;transition:width .34s cubic-bezier(.22,.8,.22,1),min-width .34s cubic-bezier(.22,.8,.22,1),max-width .34s cubic-bezier(.22,.8,.22,1),box-shadow .34s ease;
+      z-index:1001;box-shadow:6px 0 24px rgba(0,0,0,.08)
+    }}
+    [data-testid="stSidebar"]:hover,[data-testid="stSidebar"]:focus-within{{width:286px!important;min-width:286px!important;max-width:286px!important;box-shadow:18px 0 44px rgba(0,0,0,.22)}}
+    [data-testid="stSidebar"]>div:first-child{{width:100%!important;overflow-x:hidden!important}}
+    [data-testid="stSidebarContent"]{{padding:1.1rem .65rem 1rem!important}}
+    [data-testid="stSidebarUserContent"]{{overflow-x:hidden!important}}
+    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p{{color:var(--muted)}}
+    .brand-wrap{{height:54px;display:flex;align-items:center;gap:12px;padding:0 8px;margin:0 0 1.25rem;white-space:nowrap;overflow:hidden}}
+    .brand-mark{{width:40px;height:40px;min-width:40px;border-radius:13px;display:grid;place-items:center;color:#fff;font-size:19px;font-weight:800;background:linear-gradient(145deg,#303840,#171b20);border:1px solid rgba(255,255,255,.12);box-shadow:0 8px 18px rgba(0,0,0,.20)}}
+    .brand-name{{font-family:Manrope,sans-serif;font-size:1rem;font-weight:800;letter-spacing:-.04em;color:var(--text);opacity:0;transform:translateX(-5px);transition:opacity .18s ease,transform .25s ease}}
+    .brand-sub{{display:block;color:var(--subtle);font-size:.59rem;letter-spacing:.13em;font-weight:700;margin-top:1px}}
+    [data-testid="stSidebar"]:hover .brand-name,[data-testid="stSidebar"]:focus-within .brand-name{{opacity:1;transform:translateX(0)}}
+    .side-section{{font-size:.62rem;font-weight:800;letter-spacing:.15em;color:var(--subtle);padding:0 11px;margin:1rem 0 .45rem;opacity:0;transition:opacity .2s ease;white-space:nowrap}}
+    [data-testid="stSidebar"]:hover .side-section,[data-testid="stSidebar"]:focus-within .side-section{{opacity:1}}
+    [data-testid="stSidebar"] [data-testid="stRadio"]{{width:100%}}
+    [data-testid="stSidebar"] [data-testid="stRadio"]>label{{display:none}}
+    [data-testid="stSidebar"] [role="radiogroup"]{{gap:5px!important}}
+    [data-testid="stSidebar"] [role="radiogroup"] label{{display:flex!important;align-items:center!important;min-height:43px!important;padding:0 12px!important;border-radius:12px!important;border:1px solid transparent!important;white-space:nowrap!important;overflow:hidden!important;transition:background .2s ease,border-color .2s ease,transform .2s ease!important}}
+    [data-testid="stSidebar"] [role="radiogroup"] label:hover{{background:var(--sidebar-hover)!important;transform:translateX(2px)}}
+    [data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked){{background:rgba(57,217,138,.105)!important;border-color:rgba(57,217,138,.20)!important}}
+    [data-testid="stSidebar"] [role="radiogroup"] label p{{font-size:0!important;line-height:1!important;margin:0!important;color:var(--text)!important;transition:font-size .2s ease}}
+    [data-testid="stSidebar"] [role="radiogroup"] label p::first-letter{{font-size:19px!important;line-height:1!important}}
+    [data-testid="stSidebar"]:hover [role="radiogroup"] label p,[data-testid="stSidebar"]:focus-within [role="radiogroup"] label p{{font-size:.84rem!important;line-height:1.3!important}}
+    [data-testid="stSidebar"]:hover [role="radiogroup"] label p::first-letter,[data-testid="stSidebar"]:focus-within [role="radiogroup"] label p::first-letter{{font-size:inherit!important}}
+    [data-testid="stSidebar"] [role="radiogroup"] label input{{opacity:0!important;width:0!important;margin:0!important;padding:0!important}}
+    .sidebar-foot{{border:1px solid var(--line);background:var(--panel);border-radius:14px;padding:12px;margin-top:1.2rem;min-width:236px;opacity:0;transform:translateY(5px);transition:opacity .2s ease,transform .25s ease}}
+    [data-testid="stSidebar"]:hover .sidebar-foot,[data-testid="stSidebar"]:focus-within .sidebar-foot{{opacity:1;transform:translateY(0)}}
+    .sidebar-foot-title{{font-size:.77rem;color:var(--text);font-weight:700;margin-bottom:4px}}
+    .sidebar-foot-copy{{font-size:.66rem;color:var(--muted);line-height:1.5}}
+    .block-container{{max-width:1640px;padding-top:1.05rem;padding-bottom:3rem;padding-left:clamp(1rem,2.5vw,2.5rem);padding-right:clamp(1rem,2.5vw,2.5rem)}}
+    .custom-topbar{{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:0 0 1rem;margin:0 0 1.25rem;border-bottom:1px solid var(--line)}}
+    .topbar-left{{display:flex;align-items:center;gap:12px;min-width:0}}
+    .topbar-orb{{width:9px;height:9px;border-radius:50%;background:#39d98a;box-shadow:0 0 0 5px rgba(57,217,138,.10)}}
+    .topbar-crumb{{font-size:.77rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+    .topbar-crumb b{{color:var(--text);font-weight:700}}
+    .topbar-right{{display:flex;align-items:center;gap:9px;white-space:nowrap}}
+    .topbar-badge{{border:1px solid var(--line);background:var(--panel);border-radius:30px;padding:7px 11px;font-size:.68rem;color:var(--muted)}}
+    .topbar-version{{font-size:.68rem;color:var(--subtle)}}
+    .hero{{padding:.15rem 0 1.25rem;margin-bottom:.45rem;animation:fadeUp .48s ease both}}
+    .hero-kicker{{font-size:.64rem;letter-spacing:.16em;text-transform:uppercase;font-weight:800;color:#39d98a;margin-bottom:.55rem}}
+    .hero h1{{font-family:Manrope,sans-serif;color:var(--text);font-size:clamp(1.8rem,3.25vw,2.55rem);letter-spacing:-.055em;line-height:1.08;font-weight:800;margin:0 0 .5rem}}
+    .hero p{{font-size:.88rem;color:var(--muted);line-height:1.65;max-width:860px;margin:0}}
+    .section-heading{{font-family:Manrope,sans-serif;color:var(--text);font-size:1rem;font-weight:800;letter-spacing:-.025em;margin:.25rem 0 .28rem}}
+    .section-caption{{color:var(--muted);font-size:.74rem;margin:0 0 .85rem;line-height:1.5}}
+    .metric-card,.surface-card{{border:1px solid var(--line);background:linear-gradient(145deg,var(--panel),var(--panel-2));border-radius:17px;box-shadow:var(--shadow);position:relative;overflow:hidden}}
+    .metric-card{{padding:1.05rem 1.1rem;min-height:147px;transition:transform .24s ease,border-color .24s ease,box-shadow .24s ease}}
+    .metric-card:hover{{transform:translateY(-4px);border-color:rgba(57,217,138,.28);box-shadow:0 20px 38px rgba(0,0,0,.2)}}
+    .metric-card::after{{content:"";position:absolute;right:-34px;top:-50px;width:132px;height:132px;border-radius:50%;background:radial-gradient(circle,rgba(57,217,138,.10),transparent 68%);pointer-events:none}}
+    .metric-label{{font-size:.71rem;color:var(--muted);font-weight:600}}
+    .metric-value{{font-family:Manrope,sans-serif;font-size:1.85rem;color:var(--text);font-weight:800;letter-spacing:-.06em;margin:.45rem 0 .15rem;line-height:1.15}}
+    .metric-foot{{font-size:.67rem;color:var(--subtle)}}
+    .metric-icon{{position:absolute;right:16px;top:15px;width:33px;height:33px;border:1px solid var(--line);background:rgba(255,255,255,.035);border-radius:11px;display:grid;place-items:center;color:#39d98a;font-size:15px}}
+    .surface-card{{padding:1.1rem 1.15rem;margin-bottom:.9rem}}
+    .pill{{display:inline-flex;align-items:center;gap:6px;border-radius:30px;border:1px solid var(--line);padding:4px 9px;font-size:.64rem;color:var(--muted);background:rgba(255,255,255,.025)}}
+    .pill-green{{color:#54dfa0;background:rgba(57,217,138,.09);border-color:rgba(57,217,138,.2)}}
+    .pill-amber{{color:#f4c86d;background:rgba(244,189,80,.09);border-color:rgba(244,189,80,.2)}}
+    .pill-red{{color:#ff8585;background:rgba(240,82,82,.09);border-color:rgba(240,82,82,.2)}}
+    .activity-row{{display:flex;align-items:center;gap:11px;padding:.72rem 0;border-bottom:1px solid var(--line)}}
+    .activity-row:last-child{{border-bottom:0}}
+    .activity-icon{{width:36px;height:36px;flex-shrink:0;border-radius:12px;background:rgba(57,217,138,.08);border:1px solid rgba(57,217,138,.12);display:grid;place-items:center;color:#4cdb98;font-size:.85rem}}
+    .activity-title{{font-size:.77rem;font-weight:700;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}}
+    .activity-sub{{font-size:.66rem;color:var(--muted);margin-top:3px}}
+    .activity-right{{margin-left:auto;text-align:right;white-space:nowrap;font-size:.68rem}}
+    .empty-state{{padding:2.2rem 1rem;text-align:center;border:1px dashed var(--line);border-radius:15px;background:rgba(255,255,255,.012)}}
+    .empty-icon{{font-size:1.7rem;margin-bottom:.45rem}}
+    .empty-title{{font-size:.9rem;color:var(--text);font-weight:700;margin-bottom:.3rem}}
+    .empty-copy{{font-size:.72rem;color:var(--muted);max-width:430px;margin:0 auto;line-height:1.55}}
+    .footer{{font-size:.66rem;color:var(--subtle);text-align:center;padding:1.25rem 0 .3rem}}
+    div.stButton>button,div.stDownloadButton>button,button[kind="secondary"]{{border-radius:11px!important;font-weight:700!important;min-height:2.55rem!important;border:1px solid var(--line)!important;background:var(--panel-2)!important;color:var(--text)!important;transition:all .2s ease!important}}
+    div.stButton>button:hover,div.stDownloadButton>button:hover{{border-color:rgba(57,217,138,.45)!important;transform:translateY(-1px)!important;color:var(--text)!important}}
+    div.stButton>button[kind="primary"]{{background:#e94a19!important;border-color:#e94a19!important;color:white!important;box-shadow:0 7px 18px rgba(233,74,25,.16)}}
+    div.stButton>button[kind="primary"]:hover{{background:#d94113!important;border-color:#d94113!important;box-shadow:0 9px 22px rgba(233,74,25,.24)}}
+    [data-testid="stFileUploader"]{{background:var(--panel);border:1px dashed rgba(57,217,138,.34);padding:.65rem;border-radius:15px}}
+    [data-testid="stFileUploader"] section{{background:transparent}}
+    [data-baseweb="select"]>div,input,textarea{{background:var(--field)!important;color:var(--text)!important;border-color:var(--line)!important;border-radius:10px!important}}
+    [data-testid="stDataFrame"],[data-testid="stTable"]{{border:1px solid var(--line);border-radius:13px;overflow:hidden}}
+    [data-testid="stMetric"]{{background:var(--panel);border:1px solid var(--line);padding:.8rem .9rem;border-radius:13px}}
+    [data-testid="stMetric"] label{{color:var(--muted)!important}}
+    [data-testid="stMetric"] [data-testid="stMetricValue"]{{color:var(--text)!important;font-weight:800}}
+    [data-testid="stAlert"]{{border-radius:12px}}
+    hr{{border-color:var(--line)!important}}
+    .stProgress>div>div>div>div{{background:#39d98a}}
+    @keyframes fadeUp{{from{{opacity:0;transform:translateY(9px)}}to{{opacity:1;transform:translateY(0)}}}}
+    @media(max-width:800px){{
+      [data-testid="stSidebar"]{{width:285px!important;min-width:285px!important;max-width:285px!important;box-shadow:12px 0 30px rgba(0,0,0,.16)}}
+      [data-testid="stSidebar"] .brand-name,[data-testid="stSidebar"] .side-section,[data-testid="stSidebar"] .sidebar-foot{{opacity:1;transform:none}}
+      [data-testid="stSidebar"] [role="radiogroup"] label p{{font-size:.84rem!important;line-height:1.3!important}}
+      [data-testid="stSidebar"] [role="radiogroup"] label p::first-letter{{font-size:inherit!important}}
+      .block-container{{padding-left:1rem;padding-right:1rem}}
+      .topbar-version{{display:none}}.metric-value{{font-size:1.5rem}}
+    }}
+    @media(prefers-reduced-motion:reduce){{*,*::before,*::after{{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}}}
+    </style>
+    """
+    st.markdown(css, unsafe_allow_html=True)
+
+
+def sidebar() -> str:
     with st.sidebar:
-        st.markdown('<div class="cia-brand">✳ CodeAuditor</div><div class="cia-brand-sub">STUDENT CODE INTEGRITY</div>', unsafe_allow_html=True)
-        st.markdown("**GENERAL**")
-        page = st.radio("NAVIGATION", ["Overview", "Upload & Analyze", "Audit Results", "Development Roadmap", "About Project"], label_visibility="collapsed")
-        st.divider()
-        st.markdown("**TOOLS**")
-        st.markdown("🛡️  Structural Plagiarism")
-        st.markdown("✦  Code Stylometry")
-        st.markdown("⌘  Assignment Evaluator")
-        st.markdown("▣  Multi-file Vault")
-        st.divider()
-        st.markdown("**INSIGHTS**")
-        st.markdown("◷  Flagged Activity")
-        st.markdown("▥  Analytics")
-        st.markdown("▤  Audit Reports")
-        st.divider()
-        st.markdown("**OTHER**")
-        st.markdown("⚙️  Settings")
-        st.markdown("☷  System Logs")
-        st.markdown('<div class="dash-card" style="padding:.85rem;margin-top:1rem"><b>✦ Auditor Pro</b><div class="small-muted">Local-first analysis · Optional LLM review</div></div>', unsafe_allow_html=True)
-        st.caption("Python · JavaScript · C")
-        st.caption(f"{MAX_FILE_SIZE // (1024*1024)} MB per file · {MAX_FILES_PER_BATCH} per batch")
+        st.markdown(
+            '<div class="brand-wrap"><div class="brand-mark">C</div><div class="brand-name">CodeAuditor<span class="brand-sub">INTEGRITY WORKSPACE</span></div></div>',
+            unsafe_allow_html=True,
+        )
+        st.markdown('<div class="side-section">WORKSPACE</div>', unsafe_allow_html=True)
+        page = st.radio(
+            "Navigation",
+            PAGES,
+            key="nav_page",
+            label_visibility="collapsed",
+            horizontal=False,
+        )
+        st.markdown('<div class="side-section">PREFERENCES</div>', unsafe_allow_html=True)
+        light = st.toggle("Light appearance", key="theme_light")
+        st.markdown(
+            f'<div class="sidebar-foot"><div class="sidebar-foot-title">✦ Auditor Workspace</div><div class="sidebar-foot-copy">Local-first file validation<br>{MAX_FILE_SIZE // (1024 * 1024)} MB per file · {MAX_FILES_PER_BATCH} files per batch</div></div>',
+            unsafe_allow_html=True,
+        )
+        st.markdown('<div style="height:12px"></div>', unsafe_allow_html=True)
     return page
 
-def topbar(current):
-    st.markdown(f'<div class="topline"><div class="crumb">Dashboard&nbsp; / &nbsp;<strong>{current}</strong></div><div class="searchfake">⌕ &nbsp; Search or type command... &nbsp; <span style="float:right">⌘ K</span></div><div>▦ &nbsp; ◉ &nbsp; ? &nbsp; ◉</div></div>', unsafe_allow_html=True)
 
-def hero(title, subtitle, kicker="STUDENT CODE INTEGRITY AUDITOR"):
-    st.markdown(f'<section class="hero"><div class="hero-kicker">{kicker}</div><h1>{title}</h1><p>{subtitle}</p></section>', unsafe_allow_html=True)
+def topbar(page: str) -> None:
+    current = page.split("  ", 1)[-1]
+    st.markdown(
+        f'''<div class="custom-topbar">
+          <div class="topbar-left"><span class="topbar-orb"></span><div class="topbar-crumb">CodeAuditor&nbsp; / &nbsp;<b>{esc(current)}</b></div></div>
+          <div class="topbar-right"><span class="topbar-badge">●&nbsp; Workspace ready</span><span class="topbar-version">v2.0&nbsp; · &nbsp;Local session</span></div>
+        </div>''',
+        unsafe_allow_html=True,
+    )
 
-def metric_card(label, value, foot, tag, tagclass):
-    st.markdown(f'<div class="metric-card"><div class="metric-orb"></div><div class="metric-label">{label}</div><div class="metric-value">{value}</div><div class="metric-foot">{foot}</div><div style="margin-top:.65rem"><span class="pill {tagclass}">{tag}</span></div></div>', unsafe_allow_html=True)
 
-def run_analysis():
-    records = st.session_state.uploaded_files
-    ast_engine, style_engine, llm_engine = ASTEngine(), StylometryEngine(), LLMEngine()
-    results = {}
-    for record in records:
-        ast_result = ast_engine.analyze(record["content"], record["language"])
-        style_result = style_engine.analyze(record["content"], record["language"])
-        complexity = analyze_complexity(record["content"], record["language"])
-        results[record["id"]] = {
-            "ast": ast_result, "stylometry": style_result, "complexity": complexity,
-            "llm": {"enabled": False, "status": "Not requested", "adherence_score": None,
-                    "passed_constraints": [], "issues": [], "hints": [], "summary": ""},
-            "risk": {}, "summary": "Static analysis completed.",
-        }
+def hero(title: str, subtitle: str, kicker: str = "SOURCE CODE INTELLIGENCE") -> None:
+    st.markdown(
+        f'<section class="hero"><div class="hero-kicker">{esc(kicker)}</div><h1>{esc(title)}</h1><p>{esc(subtitle)}</p></section>',
+        unsafe_allow_html=True,
+    )
 
-    comparisons = []
-    for a, b in combinations(records, 2):
-        if a["language"] != b["language"]:
-            continue
-        comp = compare_analyses(results[a["id"]]["ast"], results[b["id"]]["ast"])
-        if comp.get("comparable"):
-            row = {"file_a": a["name"], "file_b": b["name"], **comp}
-            comparisons.append(row)
-            results[a["id"]].setdefault("similarity", []).append(row)
-            results[b["id"]].setdefault("similarity", []).append(row)
 
-    requirements = st.session_state.get("assignment_requirements", "").strip()
-    enable_llm = st.session_state.get("enable_llm", False)
-    if enable_llm:
-        provider = get_secret("LLM_PROVIDER", "gemini").lower()
-        api_key = get_secret("OPENAI_API_KEY" if provider == "openai" else "GEMINI_API_KEY", "")
-        model = get_secret("OPENAI_MODEL" if provider == "openai" else "GEMINI_MODEL",
-                           "gpt-4o-mini" if provider == "openai" else "gemini-2.5-flash")
-        for record in records:
-            results[record["id"]]["llm"] = llm_engine.analyze(
-                record["content"], record["language"], requirements,
-                api_key=api_key, model=model, provider=provider
-            )
+def metric_card(icon: str, label: str, value: str, foot: str) -> None:
+    st.markdown(
+        f'<div class="metric-card"><div class="metric-icon">{esc(icon)}</div><div class="metric-label">{esc(label)}</div><div class="metric-value">{esc(value)}</div><div class="metric-foot">{esc(foot)}</div></div>',
+        unsafe_allow_html=True,
+    )
 
-    for record in records:
-        item = results[record["id"]]
-        relevant = [c["similarity"] for c in comparisons if record["name"] in (c["file_a"], c["file_b"])]
-        item["risk"] = calculate_risk({
-            "max_similarity": max(relevant) if relevant else None,
-            "stylometry_score": item["stylometry"]["stylometry_score"],
-            "syntax_valid": item["ast"]["syntax_valid"],
-        })
-    st.session_state.analysis_results = results
-    st.session_state.comparisons = comparisons
 
-def render_overview():
-    topbar("Overview")
-    hero("Integrity Overview", "Monitor source submissions, inspect structural similarities and review transparent code-style signals from one workspace.")
-    records = st.session_state.uploaded_files
-    results = st.session_state.analysis_results
-    n = len(records)
-    analyzed = len(results)
-    comparisons = st.session_state.comparisons
-    flagged_pairs = sum(c["similarity"] >= 75 for c in comparisons)
-    mean_style = round(sum(r["stylometry"]["stylometry_score"] for r in results.values()) / analyzed, 1) if analyzed else None
-    syntax_issues = sum(not r["ast"]["syntax_valid"] for r in results.values())
-    cols = st.columns(4)
-    values = [
-        ("Total submissions", f"{n:,}", f"{analyzed} analyzed · {sum(x['line_count'] for x in records):,} lines", "LIVE", "pill-green"),
-        ("High similarity pairs", f"{flagged_pairs:,}", f"{len(comparisons)} same-language comparisons", "ENGINE 1", "pill-red"),
-        ("Stylometry average", f"{mean_style:.1f}" if mean_style is not None else "—", "Heuristic style-anomaly indicator", "ENGINE 2", "pill-amber"),
-        ("Syntax issues", f"{syntax_issues:,}", "Parser errors / incomplete parses", "PARSER", "pill-green" if syntax_issues == 0 else "pill-amber"),
+def surface_title(title: str, caption: str = "") -> None:
+    st.markdown(
+        f'<div class="section-heading">{esc(title)}</div><div class="section-caption">{esc(caption)}</div>',
+        unsafe_allow_html=True,
+    )
+
+
+def empty_state(title: str, copy: str, icon: str = "⌘") -> None:
+    st.markdown(
+        f'<div class="empty-state"><div class="empty-icon">{esc(icon)}</div><div class="empty-title">{esc(title)}</div><div class="empty-copy">{esc(copy)}</div></div>',
+        unsafe_allow_html=True,
+    )
+
+
+def get_records() -> list[dict]:
+    return st.session_state.uploaded_files
+
+
+def render_overview() -> None:
+    topbar(PAGES[0])
+    hero(
+        "Your code workspace, at a glance.",
+        "A calm, focused command centre for validating source files, understanding your workspace and exporting clean submission inventories.",
+    )
+    records = get_records()
+    metrics = calculate_workspace_metrics(records)
+    cols = st.columns(4, gap="medium")
+    cards = [
+        ("⌘", "Workspace files", f"{metrics['file_count']:,}", "Validated source files"),
+        ("≋", "Source lines", f"{metrics['line_count']:,}", "Across the current workspace"),
+        ("◈", "Languages", f"{metrics['language_count']:,}", "Python · C++ · Java"),
+        ("▱", "Workspace size", metrics["total_size_label"], f"{metrics['average_size_label']} average per file"),
     ]
-    for col, args in zip(cols, values):
-        with col: metric_card(*args)
-    st.write("")
-    c1,c2,c3 = st.columns([1,1,1.8])
-    with c1:
-        if st.button("＋ Add submissions", type="primary", use_container_width=True):
-            st.session_state["goto_upload"] = True
-            st.rerun()
-    with c2:
-        if st.button("↻ Re-run engines", use_container_width=True, disabled=not bool(records)):
-            run_analysis()
-            st.success("Analysis refreshed from current workspace.")
-    with c3:
-        st.markdown('<div class="small-muted" style="padding:.55rem 0">Metrics are computed from the current workspace. No demo counts are mixed into live results.</div>', unsafe_allow_html=True)
-
-    left,right = st.columns([1.55,1])
-    with left:
-        st.markdown('<div class="dash-card">',unsafe_allow_html=True)
-        st.markdown('<div class="section-heading">Structural similarity by comparison</div><div class="section-caption">Engine 1 · same-language submissions only</div>',unsafe_allow_html=True)
-        if comparisons:
-            fig=go.Figure()
-            labels=[f'{c["file_a"][:16]} ↔ {c["file_b"][:16]}' for c in comparisons[:12]]
-            vals=[c["similarity"] for c in comparisons[:12]]
-            fig.add_trace(go.Scatter(x=list(range(len(vals))),y=vals,mode="lines+markers",name="Similarity",
-                                     line=dict(color="#39d98a",width=2.5,shape="spline"),
-                                     marker=dict(size=7,color=["#f05252" if v>=75 else "#39d98a" for v in vals])))
-            fig.update_layout(height=250,margin=dict(l=5,r=5,t=12,b=35),paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="rgba(0,0,0,0)",
-                font=dict(color="#8c929a",size=9),xaxis=dict(tickmode="array",tickvals=list(range(len(labels))),ticktext=labels,showgrid=False),
-                yaxis=dict(range=[0,100],showgrid=True,gridcolor="rgba(255,255,255,.06)",ticksuffix="%"),showlegend=False)
-            st.plotly_chart(fig,use_container_width=True,config={"displayModeBar":False},key="overview_similarity")
-        else:
-            st.markdown('<div class="small-muted" style="padding:3rem 1rem;text-align:center">Add at least two submissions in the same language to populate structural comparisons.</div>',unsafe_allow_html=True)
-        st.markdown('</div>',unsafe_allow_html=True)
-    with right:
-        st.markdown('<div class="dash-card">',unsafe_allow_html=True)
-        st.markdown('<div class="section-heading">Engine activity</div><div class="section-caption">Current workspace coverage</div>',unsafe_allow_html=True)
-        engine_data=[("AST structural parser", analyzed, n),("Stylometry scanner",analyzed,n),
-                     ("LLM evaluator",sum(1 for r in results.values() if r["llm"].get("status")=="Completed"),n)]
-        for label,count,total in engine_data:
-            pct=100*count/max(1,total)
-            st.markdown(f'<div style="display:flex;justify-content:space-between;font-size:.75rem;margin:.8rem 0 .25rem"><span>{label}</span><span>{count}/{total}</span></div>',unsafe_allow_html=True)
-            st.progress(pct/100)
-        st.markdown('<div class="small-muted">LLM engine requires an API key and assignment requirements.</div>',unsafe_allow_html=True)
-        st.markdown('</div>',unsafe_allow_html=True)
-
-    st.write("")
-    left,middle,right=st.columns([1.2,1.05,.9])
-    with left:
-        st.markdown('<div class="dash-card">',unsafe_allow_html=True)
-        st.markdown('<div class="section-heading">Recent analysis activity</div><div class="section-caption">Latest workspace submissions</div>',unsafe_allow_html=True)
-        for rec in records[-5:][::-1]:
-            res=results.get(rec["id"],{})
-            status="Analyzed" if res else "Awaiting analysis"
-            cls="pill-green" if res else "pill-amber"
-            st.markdown(f'<div class="activity-row"><div class="activity-icon">⌘</div><div style="flex:1;min-width:0"><div class="activity-title">{rec["name"]}</div><div class="activity-sub">{rec["language"]} · {rec["line_count"]} lines</div></div><div class="activity-right"><span class="pill {cls}">{status}</span></div></div>',unsafe_allow_html=True)
-        if not records: st.markdown('<div class="small-muted">No submissions yet. Add code to begin.</div>',unsafe_allow_html=True)
-        st.markdown('</div>',unsafe_allow_html=True)
-    with middle:
-        st.markdown('<div class="dash-card">',unsafe_allow_html=True)
-        st.markdown('<div class="section-heading">Similarity review flow</div><div class="section-caption">Top structural matches</div>',unsafe_allow_html=True)
-        for c in sorted(comparisons,key=lambda x:x["similarity"],reverse=True)[:3]:
-            col="negative" if c["similarity"]>=75 else "positive"
-            st.markdown(f'<div class="flow-row"><div class="flow-node">{c["file_a"][:12]}</div><div class="flow-arrow">↔</div><div class="flow-node">{c["file_b"][:12]}<br><span class="{col}">{c["similarity"]:.1f}%</span></div></div>',unsafe_allow_html=True)
-        if not comparisons: st.markdown('<div class="small-muted" style="padding:1.2rem 0">Pairwise flows appear when multiple same-language files have been analyzed.</div>',unsafe_allow_html=True)
-        st.markdown('</div>',unsafe_allow_html=True)
-    with right:
-        st.markdown('<div class="dash-card">',unsafe_allow_html=True)
-        st.markdown('<div class="section-heading">Code activity</div><div class="section-caption">Lines per submission</div>',unsafe_allow_html=True)
-        vals=[r["line_count"] for r in records[-10:]]
-        heat_html=''.join(f'<div class="heat {"l"+str(min(4,1+v//25)) if v else ""}'+'></div>' for v in vals)
-        st.markdown(f'<div class="heatmap">{heat_html or "".join(["<div class=heat></div>" for _ in range(28)])}</div><div class="small-muted" style="margin-top:.7rem">{sum(vals):,} lines across recent files</div>',unsafe_allow_html=True)
-        st.markdown('</div>',unsafe_allow_html=True)
-
-    st.write("")
-    st.markdown('<div class="small-muted">ENGINE OUTPUTS · LIVE</div>',unsafe_allow_html=True)
-    a,b,c,d=st.columns(4)
-    a.metric("Files analyzed",analyzed)
-    b.metric("Pair comparisons",len(comparisons))
-    c.metric("Avg. stylometry",f"{mean_style:.1f}/100" if mean_style is not None else "—")
-    d.metric("LLM reviews",sum(1 for r in results.values() if r["llm"].get("status")=="Completed"))
-
-def render_upload():
-    topbar("Upload & Analyze")
-    hero("Upload & Analyze", "Paste source code or add a batch of files. All selected submissions are analyzed locally; the optional LLM layer runs only when configured.", "SUBMISSION WORKSPACE")
-    st.markdown('<div class="section-heading">Add code by pasting</div><div class="section-caption">Useful for a quick single submission. Choose the language explicitly.</div>',unsafe_allow_html=True)
-    with st.form("paste_form",clear_on_submit=True):
-        p1,p2=st.columns([1,2])
-        with p1:
-            paste_lang=st.selectbox("Programming language",LANGUAGES,key="paste_lang")
-            paste_name=st.text_input("Submission name",value="pasted_submission")
-        with p2:
-            pasted=st.text_area("Paste code here",height=170,placeholder="Paste Python, JavaScript or C source code...")
-        submit_paste=st.form_submit_button("＋ Add pasted submission",type="primary",use_container_width=True)
-        if submit_paste:
-            if pasted.strip():
-                from hashlib import sha256
-                name=paste_name.strip() or "pasted_submission"
-                ext={"Python":".py","JavaScript":".js","C":".c"}[paste_lang]
-                if not name.lower().endswith(ext): name+=ext
-                raw=pasted.encode("utf-8")
-                from utils.file_handler import _make_record
-                rec=_make_record(name,raw,pasted,"Pasted UTF-8",paste_lang)
-                add_record(rec)
-                st.success(f"Added {name}.")
-            else:
-                st.error("Paste some source code before adding.")
-
-    st.divider()
-    st.markdown('<div class="section-heading">Upload files</div><div class="section-caption">Supported: .py, .js, .c, .txt and text-based .pdf · up to 20 files per batch.</div>',unsafe_allow_html=True)
-    generic_lang=st.selectbox("Language for .txt and .pdf files",LANGUAGES,key="generic_upload_language")
-    uploads=st.file_uploader("Choose multiple submissions",type=["py","js","c","txt","pdf"],accept_multiple_files=True,key=f"uploads_{st.session_state.upload_version}")
-    if st.button("Validate & add files",type="primary",disabled=not bool(uploads),use_container_width=False):
-        valid,invalid=process_multiple_files(uploads,generic_lang)
-        for item in valid: add_record(item)
-        st.session_state.invalid_files=invalid
-        st.success(f"Added {len(valid)} file(s); rejected {len(invalid)}.")
-        st.rerun()
-    if st.session_state.invalid_files:
-        with st.expander(f"Rejected files ({len(st.session_state.invalid_files)})",expanded=True):
-            for item in st.session_state.invalid_files:
-                st.error(f'{item["name"]}: {item["error"]}')
-    records=st.session_state.uploaded_files
-    st.write("")
-    m1,m2,m3,m4=st.columns(4)
-    m1.metric("Workspace files",len(records))
-    m2.metric("Source lines",f'{sum(r["line_count"] for r in records):,}')
-    m3.metric("Languages",len({r["language"] for r in records}))
-    m4.metric("Workspace size",f'{sum(r["size"] for r in records)/(1024*1024):.2f} MB')
-    if records:
-        with st.expander("Review workspace files",expanded=False):
-            render_html_table([{"File":r["name"],"Language":r["language"],"Lines":r["line_count"],"Size KB":round(r["size"]/1024,1),"Analyzed":r["id"] in st.session_state.analysis_results} for r in records])
-            sel=st.selectbox("Preview source",options=[r["id"] for r in records],format_func=lambda x:next(r["name"] for r in records if r["id"]==x))
-            item=next(r for r in records if r["id"]==sel)
-            st.code(item["content"],language={"Python":"python","JavaScript":"javascript","C":"c"}[item["language"]],line_numbers=True)
-            d1,d2=st.columns(2)
-            d1.download_button("Download selected file",item["content"],file_name=item["name"],mime="text/plain",use_container_width=True)
-            d2.download_button("Download source ZIP",create_source_archive(records),file_name="code-auditor-submissions.zip",mime="application/zip",use_container_width=True)
-        st.divider()
-        st.markdown('<div class="section-heading">Engine 3 · Assignment requirements</div><div class="section-caption">Optional. Gemini evaluates whether code appears to meet the supplied requirements and gives learning-oriented hints. It does not assess authorship.</div>',unsafe_allow_html=True)
-        st.text_area("Paste assignment prompt / rubric",height=110,key="assignment_requirements",placeholder="Example: Write a function that sorts an array without using built-in sort...")
-        selected_provider=get_secret("LLM_PROVIDER","gemini").lower()
-        api_available=bool(get_secret("OPENAI_API_KEY" if selected_provider=="openai" else "GEMINI_API_KEY",""))
-        st.checkbox("Run optional Gemini requirement review for each submission",key="enable_llm",help="Requires GEMINI_API_KEY in .env or Streamlit secrets.")
-        st.caption(f"{selected_provider.upper()} key status: " + ("Configured" if api_available else "Not configured — local Engines 1 and 2 still work."))
-        if st.button("▶ Run all available engines",type="primary",use_container_width=True):
-            with st.spinner("Parsing structures, calculating stylometry and running configured reviews..."):
-                run_analysis()
-            st.success("Analysis completed. Open Audit Results or Overview to inspect live metrics.")
-            st.rerun()
-        if st.button("Clear all submissions and results"):
-            st.session_state.uploaded_files=[]
-            st.session_state.analysis_results={}
-            st.session_state.comparisons=[]
-            st.session_state.invalid_files=[]
-            st.session_state.upload_version+=1
-            st.rerun()
-    else:
-        st.info("Workspace is empty. Paste a code sample or upload one or more files.")
-
-def render_results():
-    topbar("Audit Results")
-    hero("Audit Results", "Inspect per-file structural parsing, code-style statistics, pairwise similarity and optional assignment feedback.", "ANALYSIS REPORT")
-    records=st.session_state.uploaded_files
-    results=st.session_state.analysis_results
-    if not records:
-        st.info("Add submissions in Upload & Analyze first.")
-        return
-    if not results:
-        st.warning("Files are in the workspace but engines have not been run yet.")
-        if st.button("Run all available engines",type="primary"):
-            run_analysis()
-            st.rerun()
-        return
-    st.markdown('<div class="section-heading">Submission results</div>',unsafe_allow_html=True)
-    summary=[]
-    for rec in records:
-        res=results.get(rec["id"])
-        if not res: continue
-        summary.append({"File":rec["name"],"Language":rec["language"],"Parser":res["ast"]["parse_status"],
-                        "Syntax": "Valid" if res["ast"]["syntax_valid"] else "Issue",
-                        "Functions":res["ast"]["functions"],"Loops":res["ast"]["loops"],
-                        "Stylometry":res["stylometry"]["stylometry_score"],
-                        "Review priority":res["risk"]["review_score"]})
-    render_html_table(summary)
-    selected=st.selectbox("Select submission",options=[r["id"] for r in records if r["id"] in results],
-                          format_func=lambda x:next(r["name"] for r in records if r["id"]==x))
-    rec=next(r for r in records if r["id"]==selected)
-    res=results[selected]
-    st.divider()
-    x1,x2,x3,x4=st.columns(4)
-    x1.metric("Structural nodes",res["ast"]["node_count"])
-    x2.metric("Functions",res["ast"]["functions"])
-    x3.metric("Stylometry signal",f'{res["stylometry"]["stylometry_score"]}/100')
-    x4.metric("Review priority",f'{res["risk"]["review_score"]}/100' if res["risk"]["review_score"] is not None else "—")
-    left,right=st.columns([1.1,1])
-    with left:
-        st.markdown('<div class="dash-card">',unsafe_allow_html=True)
-        st.markdown('<div class="section-heading">Engine 1 · AST structural analysis</div>',unsafe_allow_html=True)
-        st.write("Parser:",res["ast"]["parse_status"])
-        st.write("Syntax:", "Valid" if res["ast"]["syntax_valid"] else "Issue detected")
-        st.write("Fingerprint:",res["ast"]["structural_fingerprint"][:24]+"…")
-        st.write("Structure counts:",f'{res["ast"]["functions"]} functions · {res["ast"]["classes"]} classes · {res["ast"]["branches"]} branches · {res["ast"]["loops"]} loops')
-        if res["ast"].get("parse_error"): st.warning(res["ast"]["parse_error"])
-        st.markdown('</div>',unsafe_allow_html=True)
-    with right:
-        st.markdown('<div class="dash-card">',unsafe_allow_html=True)
-        st.markdown('<div class="section-heading">Engine 2 · Stylometry</div>',unsafe_allow_html=True)
-        st.metric("Style-anomaly indicator",f'{res["stylometry"]["stylometry_score"]}/100',res["stylometry"]["band"])
-        st.write(res["stylometry"]["interpretation"])
-        for signal in res["stylometry"]["signals"]: st.markdown("• "+signal)
-        st.markdown('</div>',unsafe_allow_html=True)
-    st.write("")
-    st.markdown('<div class="dash-card">',unsafe_allow_html=True)
-    st.markdown('<div class="section-heading">Stylometric feature profile</div>',unsafe_allow_html=True)
-    feat=res["stylometry"]["features"]
-    render_html_table([{"Feature":k.replace("_"," ").title(),"Value":v} for k,v in feat.items()])
-    st.markdown('</div>',unsafe_allow_html=True)
-    st.write("")
-    st.markdown('<div class="dash-card">',unsafe_allow_html=True)
-    st.markdown('<div class="section-heading">Engine 3 · Assignment evaluator</div>',unsafe_allow_html=True)
-    llm=res["llm"]
-    st.write("Status:",llm.get("status","Not run"))
-    if llm.get("adherence_score") is not None: st.metric("Requirement adherence",f'{llm["adherence_score"]}/100')
-    if llm.get("summary"): st.write(llm["summary"])
-    if llm.get("passed_constraints"):
-        st.markdown("**Requirements apparently met**")
-        for x in llm["passed_constraints"]: st.markdown("• "+str(x))
-    if llm.get("issues"):
-        st.markdown("**Potential gaps**")
-        for x in llm["issues"]: st.warning(str(x))
-    if llm.get("hints"):
-        st.markdown("**Learning hints**")
-        for x in llm["hints"]: st.info(str(x))
-    st.markdown('</div>',unsafe_allow_html=True)
-    st.write("")
-    st.markdown('<div class="dash-card">',unsafe_allow_html=True)
-    st.markdown('<div class="section-heading">Pairwise similarity evidence</div>',unsafe_allow_html=True)
-    related=[c for c in st.session_state.comparisons if rec["name"] in (c["file_a"],c["file_b"])]
-    if related:
-        render_html_table([{"Other submission":c["file_b"] if c["file_a"]==rec["name"] else c["file_a"],
-                            "Similarity %":c["similarity"],"AST sequence %":c["structure_similarity"],
-                            "Token sequence %":c["normalized_token_similarity"],"Interpretation":c["interpretation"]} for c in related])
-    else:
-        st.caption("No same-language comparison is available. Add another submission in the same language.")
-    st.markdown('</div>',unsafe_allow_html=True)
-    with st.expander("View submitted source"):
-        st.code(rec["content"],language={"Python":"python","JavaScript":"javascript","C":"c"}[rec["language"]],line_numbers=True)
-    st.warning("Review-priority and stylometry scores are indicators only. They are not proof of plagiarism or AI authorship.")
-
-    st.divider()
-    st.markdown('<div class="section-heading">Export faculty report</div>',unsafe_allow_html=True)
-    try:
-        pdf=build_pdf_report(records,results,st.session_state.comparisons)
-        st.download_button("⇩ Download PDF audit report",data=pdf,file_name="student-code-integrity-audit.pdf",mime="application/pdf",type="primary")
-    except Exception as exc:
-        st.error(f"Could not generate PDF report: {exc}")
-
-def render_roadmap():
-    topbar("Development Roadmap")
-    hero("Engineering Roadmap","The core analysis workflow is implemented in this release. Further tuning will follow measured evaluation, not assumed accuracy.","PROJECT DELIVERY")
-    items=[
-        ("Engine 1","AST structural parser","Python native AST; Tree-sitter JS/C; normalized pairwise comparison","Implemented"),
-        ("Engine 2","Statistical stylometry","Shannon entropy, token diversity, comment density, indentation and formatting features","Implemented"),
-        ("Engine 3","LLM requirement evaluator","Optional Gemini JSON review, requirement adherence and educational hints","Implemented · optional key"),
-        ("Interface","Submission dashboard","Paste, multi-file upload, text PDF extraction, live metrics and PDF report","Implemented"),
-        ("Next","Calibration and dataset evaluation","Human-labelled benchmark set, false-positive analysis, threshold tuning","Next phase"),
-    ]
-    for tag,title,detail,status in items:
-        with st.container(border=True):
-            a,b,c=st.columns([1,4,1.7])
-            a.markdown(f"**{tag}**")
-            b.markdown(f"**{title}**")
-            b.caption(detail)
-            c.success(status) if status.startswith("Implemented") else c.info(status)
-
-def render_about():
-    topbar("About Project")
-    hero("A student-focused code integrity toolkit","A local-first academic review assistant that combines compiler structure, statistical code-style features and optional LLM requirement feedback.","ABOUT CODEAUDITOR")
-    st.markdown("### Three-engine architecture")
-    cols=st.columns(3)
-    cards=[
-        ("01 · AST Structural Parser","Native Python AST plus Tree-sitter grammar parsing for JavaScript and C. Identifiers and literals are normalized for structural comparison."),
-        ("02 · Statistical Stylometry","Measures Shannon entropy, token diversity, comment ratio, indentation consistency and formatting signals. It is not a trained AI detector."),
-        ("03 · Smart Logic Evaluator","Optional Gemini-powered assignment requirement review with strict JSON output, issue summaries and student-friendly hints."),
-    ]
-    for col,(title,body) in zip(cols,cards):
+    for col, args in zip(cols, cards):
         with col:
-            st.markdown(f'<div class="dash-card"><div class="section-heading">{title}</div><div class="small-muted">{body}</div></div>',unsafe_allow_html=True)
+            metric_card(*args)
     st.write("")
-    st.info("The capstone presentation describes a five-step flow: script ingestion, AST normalization, stylometric scan, LLM prompt check and faculty report. This release implements those stages with an optional LLM provider and transparent offline fallbacks.")
-    st.warning("Neither similarity nor code style can conclusively establish misconduct. Results are designed to support an instructor's review and a fair conversation with the student.")
+    left, right = st.columns([1.25, 1], gap="large")
+    with left:
+        st.markdown('<div class="surface-card">', unsafe_allow_html=True)
+        surface_title("Language distribution", "Share of validated files in this session")
+        language_counts = metrics["language_counts"]
+        if language_counts:
+            fig = go.Figure(go.Pie(
+                labels=list(language_counts.keys()),
+                values=list(language_counts.values()),
+                hole=.72,
+                sort=False,
+                textinfo="label+percent",
+                marker=dict(colors=["#39d98a", "#e94a19", "#8b96a2"], line=dict(color="rgba(0,0,0,0)", width=0)),
+                textfont=dict(size=11, color="#aeb5bc"),
+            ))
+            fig.update_layout(
+                height=260,
+                margin=dict(l=6, r=6, t=8, b=8),
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="rgba(0,0,0,0)",
+                showlegend=False,
+                annotations=[dict(text=f"{metrics['file_count']}<br><span style='font-size:10px'>FILES</span>", x=.5, y=.5, showarrow=False, font=dict(size=22, color="#e9edef"))],
+            )
+            st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False}, key="overview_languages")
+        else:
+            empty_state("Your language mix will appear here", "Upload Python, C++ or Java files to begin building workspace insights.", "◉")
+        st.markdown('</div>', unsafe_allow_html=True)
+    with right:
+        st.markdown('<div class="surface-card">', unsafe_allow_html=True)
+        surface_title("Workspace health", "A quick view of the current session")
+        st.markdown(
+            f'<div style="display:flex;justify-content:space-between;align-items:center;margin:.95rem 0 .5rem"><span style="font-size:.77rem;color:var(--muted)">Validated files</span><span class="pill pill-green">{metrics["file_count"]} accepted</span></div>',
+            unsafe_allow_html=True,
+        )
+        st.progress(1.0 if records else 0.0)
+        st.markdown(
+            f'<div style="display:flex;justify-content:space-between;align-items:center;margin:1rem 0 .5rem"><span style="font-size:.77rem;color:var(--muted)">Rejected in latest batch</span><span class="pill {"pill-amber" if st.session_state.invalid_files else "pill-green"}">{len(st.session_state.invalid_files)} items</span></div>',
+            unsafe_allow_html=True,
+        )
+        st.markdown('<div style="font-size:.71rem;color:var(--muted);line-height:1.6;margin-top:1rem">Files are processed locally in this Streamlit session. Inventory exports contain file metadata, not source-code contents.</div>', unsafe_allow_html=True)
+        st.markdown('</div>', unsafe_allow_html=True)
+    st.write("")
+    st.markdown('<div class="surface-card">', unsafe_allow_html=True)
+    surface_title("Recent submissions", "The latest files added to your workspace")
+    if records:
+        for rec in records[-5:][::-1]:
+            st.markdown(
+                f'<div class="activity-row"><div class="activity-icon">⌘</div><div style="flex:1;min-width:0"><div class="activity-title">{esc(rec["name"])}</div><div class="activity-sub">{esc(rec["language"])} · {rec["line_count"]:,} lines · {esc(rec["size_label"])}</div></div><div class="activity-right"><span class="pill pill-green">Validated</span></div></div>',
+                unsafe_allow_html=True,
+            )
+    else:
+        empty_state("No submissions yet", "Open Upload Workspace to add your first batch of source files.", "⇧")
+    st.markdown('</div>', unsafe_allow_html=True)
+    a, b, c = st.columns([1, 1, 2])
+    with a:
+        if st.button("＋  Add submissions", type="primary", use_container_width=True):
+            st.session_state.nav_page = PAGES[1]
+            st.rerun()
+    with b:
+        if st.button("▤  View reports", use_container_width=True):
+            st.session_state.nav_page = PAGES[3]
+            st.rerun()
+    with c:
+        st.caption("Integrity analysis and authorship-related capabilities are not represented as conclusive findings in this dashboard.")
 
-page=render_sidebar()
-if st.session_state.pop("goto_upload",False):
-    page="Upload & Analyze"
-if page=="Overview": render_overview()
-elif page=="Upload & Analyze": render_upload()
-elif page=="Audit Results": render_results()
-elif page=="Development Roadmap": render_roadmap()
-else: render_about()
-st.markdown('<div class="footer">CODEAUDITOR · STUDENT CODE INTEGRITY · LOCAL-FIRST STATIC ANALYSIS</div>',unsafe_allow_html=True)
+
+def render_upload() -> None:
+    topbar(PAGES[1])
+    hero(
+        "Bring your source files together.",
+        "Upload a batch, validate each file independently and build a clean local workspace. One invalid file will not block the rest of the batch.",
+        "WORKSPACE INGESTION",
+    )
+    left, right = st.columns([1.25, .75], gap="large")
+    with left:
+        st.markdown('<div class="surface-card">', unsafe_allow_html=True)
+        surface_title("Upload source files", "Supported formats: .py, .cpp and .java · Up to 20 files per batch")
+        with st.form("upload_form", clear_on_submit=True):
+            files = st.file_uploader(
+                "Choose source files",
+                type=["py", "cpp", "java"],
+                accept_multiple_files=True,
+                help=f"Maximum {MAX_FILE_SIZE // (1024 * 1024)} MiB per file and {MAX_FILES_PER_BATCH} files per batch.",
+            )
+            submitted = st.form_submit_button("Validate & add to workspace", type="primary", use_container_width=True)
+        if submitted:
+            accepted, rejected = process_multiple_files(files or [])
+            existing = {item["id"]: item for item in get_records()}
+            for record in accepted:
+                existing[record["id"]] = record
+            st.session_state.uploaded_files = list(existing.values())
+            st.session_state.invalid_files = rejected
+            st.session_state.last_upload_at = datetime.now().strftime("%d %b %Y · %H:%M")
+            if accepted:
+                st.success(f"{len(accepted)} file(s) validated and added to your workspace.")
+            if rejected:
+                st.warning(f"{len(rejected)} file(s) could not be added. Review the details on the right.")
+            st.rerun()
+        st.markdown('</div>', unsafe_allow_html=True)
+    with right:
+        st.markdown('<div class="surface-card">', unsafe_allow_html=True)
+        surface_title("Validation rules", "Every file is checked before it is accepted")
+        rules = [
+            ("✓", "Allowed extensions", ".py · .cpp · .java"),
+            ("✓", "File size", f"Up to {MAX_FILE_SIZE // (1024 * 1024)} MiB each"),
+            ("✓", "Batch size", f"Up to {MAX_FILES_PER_BATCH} files"),
+            ("✓", "Text encoding", "UTF-8 and BOM-marked UTF-16"),
+            ("✓", "Content checks", "Empty and binary files rejected"),
+        ]
+        for icon, title, desc in rules:
+            st.markdown(f'<div class="activity-row"><div class="activity-icon">{icon}</div><div><div class="activity-title">{esc(title)}</div><div class="activity-sub">{esc(desc)}</div></div></div>', unsafe_allow_html=True)
+        st.markdown('</div>', unsafe_allow_html=True)
+    st.write("")
+    tabs = st.tabs([f"Validated files · {len(get_records())}", f"Rejected files · {len(st.session_state.invalid_files)}"])
+    with tabs[0]:
+        records = get_records()
+        if not records:
+            empty_state("Your workspace is ready", "Validated files will appear here with their language, line count and SHA-256 fingerprint.", "⌘")
+        else:
+            for rec in records:
+                with st.container(border=True):
+                    c1, c2, c3, c4 = st.columns([2.1, .85, .8, .8])
+                    with c1:
+                        st.markdown(f"**{esc(rec['name'])}**")
+                        st.caption(f"{rec['language']} · SHA-256 {rec['sha256'][:16]}…")
+                    with c2:
+                        st.metric("Lines", f"{rec['line_count']:,}")
+                    with c3:
+                        st.metric("Size", rec["size_label"])
+                    with c4:
+                        if st.button("Remove", key=f"remove_{rec['id']}", use_container_width=True):
+                            st.session_state.uploaded_files = [x for x in records if x["id"] != rec["id"]]
+                            st.rerun()
+                    d1, d2 = st.columns([1, 4])
+                    with d1:
+                        st.download_button("Download", data=rec["content"].encode("utf-8"), file_name=rec["name"], mime="text/plain", key=f"download_{rec['id']}")
+                    with d2:
+                        with st.expander("Preview source"):
+                            st.code(rec["content"], language=rec["language"].lower())
+    with tabs[1]:
+        rejected = st.session_state.invalid_files
+        if not rejected:
+            empty_state("No rejected files", "Each rejected file will include a clear reason so you can correct it and try again.", "✓")
+        else:
+            for item in rejected:
+                st.markdown(f'<div class="activity-row"><div class="activity-icon" style="color:#f4bd50">!</div><div style="flex:1"><div class="activity-title">{esc(item["name"])}</div><div class="activity-sub">{esc(item["reason"])}</div></div><span class="pill pill-amber">Rejected</span></div>', unsafe_allow_html=True)
+
+
+def render_analytics() -> None:
+    topbar(PAGES[2])
+    hero("Understand your workspace.", "Explore file distribution, source volume and the largest submissions using metrics computed from your current session.", "WORKSPACE ANALYTICS")
+    records = get_records()
+    metrics = calculate_workspace_metrics(records)
+    if not records:
+        empty_state("Analytics will appear when files are added", "Upload source files first. The dashboard will calculate your metrics from validated workspace data.", "◫")
+        return
+    cols = st.columns(4)
+    cards = [
+        ("⌘", "Files", str(metrics["file_count"]), "Validated submissions"),
+        ("≋", "Lines", f"{metrics['line_count']:,}", "Total source lines"),
+        ("◈", "Languages", str(metrics["language_count"]), "Detected from extensions"),
+        ("▱", "Average file", metrics["average_size_label"], "Average source size"),
+    ]
+    for col, args in zip(cols, cards):
+        with col:
+            metric_card(*args)
+    left, right = st.columns(2, gap="large")
+    with left:
+        st.markdown('<div class="surface-card">', unsafe_allow_html=True)
+        surface_title("Language mix", "Number of files by detected language")
+        counts = metrics["language_counts"]
+        fig = go.Figure(go.Bar(x=list(counts.keys()), y=list(counts.values()), marker_color=["#39d98a", "#e94a19", "#8b96a2"], text=list(counts.values()), textposition="outside"))
+        fig.update_layout(height=300, margin=dict(l=5, r=8, t=18, b=8), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", font=dict(color="#9299a1", size=11), yaxis=dict(showgrid=True, gridcolor="rgba(255,255,255,.07)", zeroline=False), xaxis=dict(showgrid=False), showlegend=False)
+        st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False}, key="analytics_language")
+        st.markdown('</div>', unsafe_allow_html=True)
+    with right:
+        st.markdown('<div class="surface-card">', unsafe_allow_html=True)
+        surface_title("Largest files", "Top files by source size")
+        largest = sorted(records, key=lambda x: x["size_bytes"], reverse=True)[:8]
+        fig = go.Figure(go.Bar(x=[x["size_bytes"] / 1024 for x in largest], y=[x["name"] for x in largest], orientation="h", marker_color="#39d98a", text=[x["size_label"] for x in largest], textposition="outside"))
+        fig.update_layout(height=300, margin=dict(l=5, r=65, t=18, b=8), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", font=dict(color="#9299a1", size=10), xaxis=dict(showgrid=True, gridcolor="rgba(255,255,255,.07)", title="KiB"), yaxis=dict(autorange="reversed", showgrid=False), showlegend=False)
+        st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False}, key="analytics_largest")
+        st.markdown('</div>', unsafe_allow_html=True)
+    st.markdown('<div class="surface-card">', unsafe_allow_html=True)
+    surface_title("Workspace inventory", "Search by filename or detected language")
+    query = st.text_input("Search workspace", key="workspace_search", placeholder="e.g. main.py or Python")
+    subset = [x for x in records if query.lower() in x["name"].lower() or query.lower() in x["language"].lower()]
+    st.dataframe([{"File": x["name"], "Language": x["language"], "Lines": x["line_count"], "Size": x["size_label"], "SHA-256": x["sha256"][:24] + "…"} for x in subset], use_container_width=True, hide_index=True)
+    st.caption(f"Showing {len(subset)} of {len(records)} validated files.")
+    st.markdown('</div>', unsafe_allow_html=True)
+
+
+def render_reports() -> None:
+    topbar(PAGES[3])
+    hero("Reports, ready when you are.", "Export a transparent file inventory or download the complete validated source workspace as a ZIP archive.", "REPORTING & EXPORTS")
+    records = get_records()
+    metrics = calculate_workspace_metrics(records)
+    cols = st.columns(3)
+    for col, args in zip(cols, [("⌘", "Source files", str(metrics["file_count"]), "Included in the workspace archive"), ("▤", "Inventory rows", str(metrics["file_count"]), "Metadata-only report"), ("◈", "Total source size", metrics["total_size_label"], "Validated files only")]):
+        with col:
+            metric_card(*args)
+    st.write("")
+    left, right = st.columns(2, gap="large")
+    with left:
+        st.markdown('<div class="surface-card">', unsafe_allow_html=True)
+        surface_title("Workspace source archive", "A ZIP containing the validated source files")
+        st.markdown("<div style='font-size:.76rem;color:var(--muted);line-height:1.6;margin:.75rem 0 1rem'>The source archive preserves accepted filenames and contents. Files are not uploaded to an external service by this app.</div>", unsafe_allow_html=True)
+        if records:
+            st.download_button("↓  Download source ZIP", data=create_source_archive(records), file_name="codeauditor_workspace.zip", mime="application/zip", type="primary", use_container_width=True)
+        else:
+            st.button("↓  Download source ZIP", disabled=True, use_container_width=True)
+        st.markdown('</div>', unsafe_allow_html=True)
+    with right:
+        st.markdown('<div class="surface-card">', unsafe_allow_html=True)
+        surface_title("Metadata inventory", "CSV and JSON manifest exports")
+        st.markdown("<div style='font-size:.76rem;color:var(--muted);line-height:1.6;margin:.75rem 0 1rem'>Inventory exports include filename, language, file size, line count and SHA-256. They do not embed source-code contents.</div>", unsafe_allow_html=True)
+        d1, d2 = st.columns(2)
+        with d1:
+            st.download_button("↓  Export CSV", data=build_csv_inventory(records), file_name="codeauditor_inventory.csv", mime="text/csv", disabled=not records, use_container_width=True)
+        with d2:
+            st.download_button("↓  Export JSON", data=build_json_manifest(records), file_name="codeauditor_manifest.json", mime="application/json", disabled=not records, use_container_width=True)
+        st.markdown('</div>', unsafe_allow_html=True)
+    st.markdown('<div class="surface-card">', unsafe_allow_html=True)
+    surface_title("Export preview", "The fields included in your metadata inventory")
+    if records:
+        st.dataframe([{"File": x["name"], "Language": x["language"], "Lines": x["line_count"], "Bytes": x["size_bytes"], "SHA-256": x["sha256"]} for x in records], use_container_width=True, hide_index=True)
+    else:
+        empty_state("Nothing to export yet", "Add source files in Upload Workspace to prepare your reports.", "▤")
+    st.markdown('</div>', unsafe_allow_html=True)
+
+
+def render_roadmap() -> None:
+    topbar(PAGES[4])
+    hero("A clear path forward.", "The workspace is being developed in focused stages. Planned capabilities are labelled clearly and are not presented as active analysis today.", "PRODUCT ROADMAP")
+    roadmap = [
+        ("01", "Workspace foundation", "Multi-file ingestion, independent validation, local session storage, metrics and exports.", "Available", "pill-green"),
+        ("02", "Structural parsing", "Language-aware syntax trees and explainable structural signals for supported languages.", "Planned", "pill-amber"),
+        ("03", "Similarity review", "Evidence-led comparisons with clear context, thresholds and reviewer controls.", "Planned", "pill-amber"),
+        ("04", "Code-style signals", "Transparent, uncertainty-aware style summaries. Not an author identity detector.", "Planned", "pill-amber"),
+        ("05", "Assisted review", "Optional AI-assisted feedback with explicit configuration and privacy safeguards.", "Planned", "pill-amber"),
+    ]
+    for number, title, desc, status, cls in roadmap:
+        st.markdown(f'<div class="surface-card" style="display:flex;align-items:flex-start;gap:16px"><div class="brand-mark" style="width:42px;height:42px;min-width:42px;font-size:.8rem">{number}</div><div style="flex:1"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div class="activity-title" style="font-size:.88rem">{esc(title)}</div><span class="pill {cls}">{esc(status)}</span></div><div class="activity-sub" style="font-size:.74rem;line-height:1.6;margin-top:6px">{esc(desc)}</div></div></div>', unsafe_allow_html=True)
+
+
+def render_settings() -> None:
+    topbar(PAGES[5])
+    hero("Designed for clarity and control.", "Project information, privacy boundaries and the visual preferences for your CodeAuditor workspace.", "SETTINGS & ABOUT")
+    left, right = st.columns(2, gap="large")
+    with left:
+        st.markdown('<div class="surface-card">', unsafe_allow_html=True)
+        surface_title("About CodeAuditor", "Source Code Integrity Workspace")
+        st.markdown("""
+        **CodeAuditor** is a local-first workspace for collecting and validating source-code submissions. It helps organise files, inspect descriptive workspace metrics and export file inventories.
+
+        **Supported languages:** Python, C++ and Java.
+
+        **Current release:** file validation, session workspace, descriptive analytics and metadata exports.
+        """)
+        st.markdown('</div>', unsafe_allow_html=True)
+    with right:
+        st.markdown('<div class="surface-card">', unsafe_allow_html=True)
+        surface_title("Privacy & session storage", "Understand how the current workspace behaves")
+        st.markdown("""
+        - Uploaded files stay in the active Streamlit session memory.
+        - This release does not configure permanent file storage or a database.
+        - Source files are not sent to an external AI provider by the active upload workflow.
+        - Do not upload confidential or third-party source code unless you have permission.
+        - File-style metrics cannot prove who authored a source file or whether misconduct occurred.
+        """)
+        st.markdown('</div>', unsafe_allow_html=True)
+    st.markdown('<div class="surface-card">', unsafe_allow_html=True)
+    surface_title("Workspace controls", "Clear the current browser session workspace")
+    st.warning("Clearing the workspace removes all accepted and rejected file records from this Streamlit session.")
+    if st.button("Clear workspace data", type="primary"):
+        st.session_state.uploaded_files = []
+        st.session_state.invalid_files = []
+        st.session_state.last_upload_at = None
+        st.session_state.workspace_search = ""
+        st.success("The current workspace has been cleared.")
+        st.rerun()
+    st.markdown('</div>', unsafe_allow_html=True)
+
+
+def main() -> None:
+    page = sidebar()
+    inject_css(st.session_state.theme_light)
+    if page == PAGES[0]:
+        render_overview()
+    elif page == PAGES[1]:
+        render_upload()
+    elif page == PAGES[2]:
+        render_analytics()
+    elif page == PAGES[3]:
+        render_reports()
+    elif page == PAGES[4]:
+        render_roadmap()
+    else:
+        render_settings()
+    st.markdown('<div class="footer">CodeAuditor · Source Code Integrity Workspace · Local session only</div>', unsafe_allow_html=True)
+
+
+if __name__ == "__main__":
+    main()
