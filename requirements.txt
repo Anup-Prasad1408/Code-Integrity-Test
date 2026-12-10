@@ -1,0 +1,10 @@
+streamlit==1.67.0
+plotly==7.1.0
+esprima==4.0.1
+pycparser==3.12
+python-dotenv==1.2.4
+google-genai==3.3.0
+openai==3.51.0
+pypdf==7.1.0
+reportlab==5.1.0
+pycodestyle==2.14.0

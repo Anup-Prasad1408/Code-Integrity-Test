@@ -8,17 +8,18 @@ A local-first Streamlit application that helps educators and reviewers examine s
 
 - Upload multiple source files or paste code directly.
 - Supports Python, JavaScript, and C source-code analysis.
-- Structural parsing and pairwise similarity comparisons:
+- Structural parsing and pairwise similarity comparisons through a shared adapter registry:
   - Python: native Python `ast`
-  - JavaScript: Esprima
-  - C: `pycparser`
+  - JavaScript: Esprima (older syntax support; not every modern ECMAScript feature)
+  - C: `pycparser` (preprocessing/compiler extensions may require preparation)
 - Stylometric signals such as token entropy, token diversity, comment density, indentation consistency, line length, and identifier length.
+- Optional PEP-8 diagnostics for Python when `pycodestyle` is installed; style results are not authorship evidence.
 - Optional LLM-based review of code against assignment requirements using Gemini or OpenAI.
 - Dashboard for reviewing analysis results.
 - Exportable PDF reports and source-file archives (where enabled in the app).
 - Automated tests for core project functionality.
 
-The parser libraries have language and syntax limitations. For example, Esprima 4 does not support every modern JavaScript feature, and `pycparser` expects C that it can parse (some compiler extensions and complex preprocessor usage may need preprocessing). When parsing fails, check the parser status shown by the application; do not assume a fallback result is equivalent to a full AST parse.
+The adapter registry is the extension point for future languages: implement the `LanguageAdapter` contract, register the adapter, and add parser/fixture tests. The current release actively supports Python, JavaScript, and C only; Java and C++ are not yet end-to-end supported. The parser libraries have language and syntax limitations. For example, Esprima 4 does not support every modern JavaScript feature, and `pycparser` expects C that it can parse (some compiler extensions and complex preprocessor usage may need preprocessing). When parsing fails, check the parser status shown by the application; do not assume a fallback result is equivalent to a full AST parse.
 
 ## Requirements
 
@@ -88,12 +89,7 @@ python -m pip install -r requirements.txt
 
 If you did not activate it on Windows, use the `.venv\Scripts\python.exe` commands from the previous step.
 
-Make sure `requirements.txt` includes the dependencies used by the current code. The parser implementation in this version uses `esprima` and `pycparser`; if they are not already listed, add:
-
-```text
-esprima
-pycparser
-```
+The pinned `requirements.txt` includes the active parser dependencies (`esprima`, `pycparser`) and `pycodestyle` for Python style diagnostics.
 
 ### 5. Configure optional API access
 
@@ -264,3 +260,38 @@ Check that the parser dependency is installed in the same environment running St
 ### API evaluator is unavailable
 
 Check the provider setting, API key, model name, internet connection, and provider quota. The core analysis features should remain usable without the optional LLM service.
+
+## AST comparison versions
+
+All three versions are review-support signals, not determinations of plagiarism.
+
+- **V1 (default):** the original raw AST structure, edge, token, operator-distribution, and sequence formula. The existing `similarity` key and review-priority calculation continue to use V1 for backward compatibility.
+- **V2 (experimental):** pair-adaptive weighted multiset similarity. It is not corpus-trained IDF.
+- **V3 (experimental):** adds language-specific normalized AST concepts, field-aware child relationships, local AST shapes, predicate/iteration/update patterns, and selected operation/API features. Identifiers and literal values are normalized rather than compared as raw names/values. It is still a heuristic and is not a semantic-equivalence proof.
+
+V1 and V2 values are retained unchanged for historical comparison. V3 is surfaced as a candidate score and is not used for the dashboard's review-priority calculation. The Test-7 dataset is a small synthetic regression set; do not derive misconduct thresholds or accuracy claims from it.
+
+### Run the labelled Test-7 benchmark
+
+```bash
+python -m benchmarks.run_test7
+```
+
+The benchmark writes `benchmarks/test7_results.md`. A language pair is marked **SKIPPED** when its parser is unavailable or fails to produce a valid AST. Install `requirements.txt` and rerun to exercise the Esprima JavaScript parser.
+
+### Parser adapter contract
+
+Each language adapter returns a `ParseResult` with the parser's native node labels/edges plus normalized labels, field-aware edges, local AST shapes, semantic-operation features, logic-pattern features, and parser-derived counts. Add a new language by implementing `LanguageAdapter`, registering the adapter in `parsers/adapters.py`, adding the extension, and adding valid/invalid syntax fixtures and benchmark examples. Unsupported or failed parsers are not treated as valid AST comparisons; lexical fallback is retained for inspection only.
+
+
+## Expanded similarity benchmark
+
+A labelled synthetic regression set is included under `benchmarks/expanded/`. It evaluates copied/transformed code, unrelated and near-miss controls, same-task alternate implementations, partial overlap, comments, renaming, statement order, and equivalent update syntax across Python, JavaScript and C.
+
+Run it from the project root:
+
+```bash
+python -m benchmarks.run_expanded
+```
+
+The runner writes `benchmarks/expanded/results.md`. It requires valid ASTs; missing parser dependencies are reported as skipped, never as successful comparisons. This dataset is a regression aid, not a real-world accuracy benchmark and not a basis for disciplinary thresholds.
