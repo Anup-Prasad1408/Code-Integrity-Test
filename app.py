@@ -3,7 +3,6 @@ from __future__ import annotations
 
 
 import os
-import logging
 
 import html
 import re
@@ -29,7 +28,7 @@ from utils.file_handler import (
 
     MAX_FILE_SIZE, MAX_FILES_PER_BATCH, add_unique_record, process_new_uploads,
 
-    create_source_archive, decode_source, validate_source_limits,
+    create_source_archive,
 
 )
 
@@ -44,17 +43,10 @@ from analyzers.complexity import analyze_complexity
 from analyzers.risk_engine import calculate_risk
 
 from utils.reporting import build_pdf_report
-from utils.comparison_viewer import (
-    cached_line_diff, compatible_record_pairs, fragment_diff_row,
-    orient_fragment_matches, render_code_rows, selected_fragment_ranges,
-    source_lines, step_match_index,
-)
-from utils.final_analysis_summary import build_final_analysis_summary
 
 
 
 load_dotenv()
-logger = logging.getLogger(__name__)
 
 
 
@@ -187,30 +179,6 @@ pre,code,[data-testid="stCode"]{font-family:ui-monospace,SFMono-Regular,Consolas
 .st-key-search-results [data-testid="stSelectbox"]{margin:.25rem 0 .4rem}
 .st-key-search-results .search-hit{padding:.35rem .45rem}
 
-.comparison-viewer{margin:1.2rem 0}
-.comparison-code-scroll{max-height:34rem;min-height:14rem;overflow:auto;overscroll-behavior:contain;background:#0b0d0f;border:1px solid rgba(255,255,255,.1);border-radius:12px}
-.comparison-code{width:max-content;min-width:100%;border-collapse:separate;border-spacing:0;font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace!important;font-size:.74rem;line-height:1.55}
-.comparison-code-wrap{overflow-x:hidden}
-.comparison-code-wrap .comparison-code{width:100%;min-width:100%;table-layout:fixed}
-.comparison-code td{padding:0;vertical-align:top;font-family:inherit!important}
-.comparison-line-number{position:sticky;left:0;width:3.5rem;min-width:3.5rem;padding:0 .65rem!important;text-align:right;color:#89919b;background:#111417;border-right:1px solid rgba(255,255,255,.07);user-select:none;font-variant-numeric:tabular-nums}
-.comparison-source-line{padding:0 .8rem!important;white-space:pre;min-width:max-content;color:#d7dce2}
-.comparison-code-wrap .comparison-source-line{white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal;min-width:0}
-.comparison-source-line code{font:inherit!important;white-space:pre}
-.comparison-code-wrap .comparison-source-line code{white-space:inherit;overflow-wrap:inherit;word-break:inherit}
-.comparison-code-row.diff-added .comparison-source-line{background:rgba(48,150,94,.16)}
-.comparison-code-row.diff-removed .comparison-source-line{background:rgba(185,63,70,.17)}
-.comparison-code-row.diff-changed .comparison-source-line{background:rgba(194,143,48,.18)}
-.comparison-code-row.fragment-selected .comparison-source-line{box-shadow:inset 3px 0 rgba(167,139,250,.8);background-image:linear-gradient(rgba(139,92,246,.13),rgba(139,92,246,.13))}
-.comparison-code-row.fragment-selected .comparison-line-number{color:#c4b5fd}
-.tok-keyword{color:#c792ea}.tok-function{color:#82aaff}.tok-name{color:#d7dce2}.tok-string{color:#c3e88d}.tok-number{color:#f78c6c}.tok-comment{color:#77818c}.tok-operator,.tok-punctuation{color:#89ddff}
-.comparison-legend{display:flex;flex-wrap:wrap;gap:.45rem .9rem;color:#9da4ad;font-size:.72rem;margin:.4rem 0 .7rem}
-.comparison-legend span{display:inline-flex;align-items:center;gap:.3rem}
-.comparison-legend i{display:inline-block;width:.62rem;height:.62rem;border-radius:2px}
-.legend-added{background:#3fa56b}.legend-removed{background:#c75a60}.legend-changed{background:#d2a447}.legend-unchanged{background:#59616b}.legend-fragment{background:#9295f5}
-@media(max-width:1024px){.comparison-code-scroll{max-height:30rem}.comparison-code{font-size:.7rem}}
-@media(max-width:640px){.comparison-code-scroll{max-height:26rem;min-height:12rem}.comparison-code{font-size:.72rem}.comparison-line-number{width:3.2rem;min-width:3.2rem;padding:0 .45rem!important}.comparison-source-line{padding:0 .55rem!important}}
-
 .hero{padding:.3rem 0 1.1rem;margin-bottom:.5rem}
 
 .hero-kicker{color:#9ba1a9;text-transform:uppercase;letter-spacing:.14em;font-size:.66rem;font-weight:700;margin-bottom:.45rem}
@@ -296,9 +264,6 @@ div.stButton>button[kind="primary"]:hover{background:#d93f12;border-color:#d93f1
 hr{border-color:var(--line)}
 
 .footer{color:#686f78;font-size:.68rem;text-align:center;padding-top:1.3rem}
-.workspace-file-row-divider{border:0;border-top:1px solid rgba(255,255,255,.055);margin:.2rem 0}
-div[class*="st-key-workspace-row-delete-"] button{min-width:2.35rem!important;padding:.3rem .45rem!important;color:#ff9c91!important;border-color:rgba(240,82,82,.24)!important;background:rgba(240,82,82,.08)!important}
-div[class*="st-key-workspace-row-delete-"] button:hover{color:#fff!important;border-color:rgba(240,82,82,.55)!important;background:rgba(190,55,55,.23)!important}
 
 div[class*="st-key-cia-card-"]{position:relative;isolation:isolate;overflow:hidden;border:1px solid rgba(255,255,255,.085);border-radius:16px;background:radial-gradient(ellipse at 100% 0%,rgba(255,255,255,.065),transparent 32%),radial-gradient(ellipse at 0% 100%,rgba(255,255,255,.025),transparent 38%),linear-gradient(145deg,#1b1e22,#111316);box-shadow:0 12px 30px rgba(0,0,0,.2);padding:var(--card-pad-y) var(--card-pad-x);gap:var(--card-gap);transition:border-color .18s ease}
 div[class*="st-key-cia-card-"]:hover{border-color:rgba(255,255,255,.14)}
@@ -381,107 +346,6 @@ def add_record(record):
     st.session_state.uploaded_files = updated
     st.session_state.analysis_results.pop(record["id"], None)
     return True
-
-
-def _invalidate_workspace_references(removed_ids):
-    removed_ids = set(removed_ids)
-    st.session_state.analysis_results = {
-        key: value for key, value in st.session_state.get("analysis_results", {}).items()
-        if key not in removed_ids
-    }
-    st.session_state.comparisons = [
-        item for item in st.session_state.get("comparisons", [])
-        if item.get("file_a_id") not in removed_ids and item.get("file_b_id") not in removed_ids
-    ]
-    st.session_state.fragment_comparisons = [
-        item for item in st.session_state.get("fragment_comparisons", [])
-        if item.get("file_a_id") not in removed_ids and item.get("file_b_id") not in removed_ids
-    ]
-    comparisons = st.session_state.comparisons
-    for record_id, result in st.session_state.analysis_results.items():
-        if isinstance(result.get("similarity"), list):
-            result["similarity"] = [
-                item for item in result["similarity"]
-                if item.get("file_a_id") not in removed_ids and item.get("file_b_id") not in removed_ids
-            ]
-        ast_result = result.get("ast", {})
-        style_result = result.get("stylometry", {})
-        if ast_result and style_result:
-            related_scores = [
-                item.get("similarity_v1", item.get("similarity")) for item in comparisons
-                if record_id in (item.get("file_a_id"), item.get("file_b_id"))
-                and item.get("similarity_v1", item.get("similarity")) is not None
-            ]
-            result["risk"] = calculate_risk({
-                "max_similarity": max(related_scores) if related_scores else None,
-                "stylometry_score": style_result.get("stylometry_score"),
-                "syntax_valid": ast_result.get("syntax_valid"),
-            })
-        llm_result = result.get("llm", {})
-        if llm_result and (
-            llm_result.get("status") == "Completed" or llm_result.get("summary")
-            or llm_result.get("issues") or llm_result.get("hints")
-        ):
-            result["llm"] = {
-                "enabled": False, "status": "Stale after workspace change",
-                "adherence_score": None, "passed_constraints": [], "issues": [],
-                "hints": [], "summary": "",
-            }
-    diff_cache = st.session_state.get("_comparison_viewer_diff_cache", {})
-    for cache_key in list(diff_cache):
-        if isinstance(cache_key, tuple) and any(
-            cache_key[index] in removed_ids for index in (0, 2) if index < len(cache_key)
-        ):
-            diff_cache.pop(cache_key, None)
-    st.session_state.pop("_local_search_index", None)
-    st.session_state.pop("_search_result_map", None)
-    st.session_state.pop("selected_result_id", None)
-    selected_a = st.session_state.get("comparison_viewer_file_a")
-    selected_b = st.session_state.get("comparison_viewer_file_b")
-    selected_pair_affected = selected_a in removed_ids or selected_b in removed_ids
-    if selected_pair_affected:
-        st.session_state.pop("comparison_viewer_file_a", None)
-        st.session_state.pop("comparison_viewer_file_b", None)
-    if selected_pair_affected:
-        for key in ("comparison_viewer_fragment", "comparison_source_anchor",
-                    "comparison_source_page_a", "comparison_source_page_b",
-                    "comparison_viewer_diff_page"):
-            st.session_state.pop(key, None)
-    st.session_state.pop("analysis_completion", None)
-
-
-def delete_workspace_file(file_id):
-    """Delete exactly one stable-ID record and invalidate dependent session results."""
-    records = st.session_state.get("uploaded_files", [])
-    if not any(item.get("id") == file_id for item in records):
-        return False
-    st.session_state.uploaded_files = [item for item in records if item.get("id") != file_id]
-    _invalidate_workspace_references({file_id})
-    st.session_state.pop("workspace_delete_candidate", None)
-    st.session_state.pop("workspace_delete_confirmation_location", None)
-    st.session_state.upload_version = st.session_state.get("upload_version", 0) + 1
-    return True
-
-
-def clear_workspace():
-    """Clear every workspace record after explicit UI confirmation."""
-    removed_ids = {item.get("id") for item in st.session_state.get("uploaded_files", [])}
-    st.session_state.uploaded_files = []
-    _invalidate_workspace_references(removed_ids)
-    st.session_state.get("_comparison_viewer_diff_cache", {}).clear()
-    st.session_state.pop("_local_search_index", None)
-    for key in ("comparison_viewer_file_a", "comparison_viewer_file_b",
-                "comparison_viewer_fragment", "comparison_source_anchor",
-                "comparison_source_page_a", "comparison_source_page_b",
-                "comparison_viewer_diff_page", "selected_result_id"):
-        st.session_state.pop(key, None)
-    st.session_state.analysis_results = {}
-    st.session_state.comparisons = []
-    st.session_state.fragment_comparisons = []
-    st.session_state.invalid_files = []
-    st.session_state.pop("workspace_delete_candidate", None)
-    st.session_state.pop("workspace_delete_confirmation_location", None)
-    st.session_state.upload_version = st.session_state.get("upload_version", 0) + 1
 
 
 
@@ -1197,7 +1061,7 @@ def render_overview():
 
                 cls="pill-green" if res else "pill-amber"
 
-                st.markdown(f'<div class="activity-row"><div class="activity-icon">⌘</div><div style="flex:1;min-width:0"><div class="activity-title">{html.escape(str(rec["name"]))}</div><div class="activity-sub">{html.escape(str(rec["language"]))} · {rec["line_count"]} lines</div></div><div class="activity-right"><span class="pill {cls}">{status}</span></div></div>',unsafe_allow_html=True)
+                st.markdown(f'<div class="activity-row"><div class="activity-icon">⌘</div><div style="flex:1;min-width:0"><div class="activity-title">{rec["name"]}</div><div class="activity-sub">{rec["language"]} · {rec["line_count"]} lines</div></div><div class="activity-right"><span class="pill {cls}">{status}</span></div></div>',unsafe_allow_html=True)
 
             if not records: st.markdown('<div class="small-muted">No submissions yet. Add code to begin.</div>',unsafe_allow_html=True)
 
@@ -1212,7 +1076,7 @@ def render_overview():
 
                 col="negative" if c["similarity"]>=75 else "positive"
 
-                st.markdown(f'<div class="flow-row"><div class="flow-node">{html.escape(str(c["file_a"])[:12])}</div><div class="flow-arrow">↔</div><div class="flow-node">{html.escape(str(c["file_b"])[:12])}<br><span class="{col}">{c["similarity"]:.1f}%</span></div></div>',unsafe_allow_html=True)
+                st.markdown(f'<div class="flow-row"><div class="flow-node">{c["file_a"][:12]}</div><div class="flow-arrow">↔</div><div class="flow-node">{c["file_b"][:12]}<br><span class="{col}">{c["similarity"]:.1f}%</span></div></div>',unsafe_allow_html=True)
 
             if not comparisons: st.markdown('<div class="small-muted" style="padding:1.2rem 0">Pairwise flows appear when multiple same-language files have been analyzed.</div>',unsafe_allow_html=True)
 
@@ -1245,116 +1109,6 @@ def render_overview():
     c.metric("Avg. stylometry",f"{mean_style:.1f}/100" if mean_style is not None else "—")
 
     d.metric("LLM reviews",sum(1 for r in results.values() if r["llm"].get("status")=="Completed"))
-
-    summary = build_final_analysis_summary(
-        records, results, comparisons, st.session_state.get("fragment_comparisons", [])
-    )
-    st.write("")
-    with card("final-analysis-summary"):
-        st.markdown('<div class="section-heading">Final Analysis Summary</div>', unsafe_allow_html=True)
-        st.caption("A simple explanation of what the analysis found.")
-        summary_columns = st.columns(2)
-
-        with summary_columns[0]:
-            with card("summary-structural"):
-                st.markdown("**AST / Structural Analysis**")
-                st.write(summary["ast"]["text"])
-                st.caption(
-                    f"Analyzed {summary['ast']['analyzed']}/{summary['submission_count']} submissions · "
-                    f"{summary['ast']['functions']} functions · {summary['ast']['classes']} classes · "
-                    f"{summary['ast']['branches']} decision points · {summary['ast']['loops']} loops"
-                    if summary["ast"]["analyzed"] else "Not available"
-                )
-
-        with summary_columns[1]:
-            with card("summary-tokens"):
-                st.markdown("**Token / Pattern Analysis**")
-                st.write(summary["tokens"]["text"])
-
-        with summary_columns[0]:
-            with card("summary-stylometry"):
-                st.markdown("**Stylometry Analysis**")
-                st.write(summary["stylometry"]["text"])
-                if summary["stylometry"]["signals"]:
-                    st.caption("Measured style signals")
-                    for signal in summary["stylometry"]["signals"]:
-                        st.write(f"• {signal}")
-
-        with summary_columns[1]:
-            with card("summary-fragments"):
-                st.markdown("**Fragment-Level Analysis · V1 / V4**")
-                st.write(summary["fragments"]["text"])
-                for match in summary["fragments"]["matches"][:8]:
-                    a, b = match["fragment_a"], match["fragment_b"]
-                    name_a = str(a.get("name") or "Unnamed function or method")
-                    name_b = str(b.get("name") or "Unnamed function or method")
-                    location_a = f"lines {a['start_line']}–{a['end_line']}" if a.get("start_line") and a.get("end_line") else "line range unavailable"
-                    location_b = f"lines {b['start_line']}–{b['end_line']}" if b.get("start_line") and b.get("end_line") else "line range unavailable"
-                    st.write(f"{match['file_a']}: {name_a} ({location_a}) ↔ {match['file_b']}: {name_b} ({location_b})")
-                    scores = []
-                    if match["v1"] is not None:
-                        scores.append(f"V1 {match['v1']:.1f}/100")
-                    if match["v4"] is not None:
-                        scores.append(f"V4 experimental {match['v4']:.1f}/100")
-                    if scores:
-                        st.caption(" · ".join(scores))
-                if len(summary["fragments"]["matches"]) > 8:
-                    st.caption(f"Showing 8 of {len(summary['fragments']['matches'])} stored matches.")
-
-        with summary_columns[0]:
-            with card("summary-complexity"):
-                st.markdown("**Complexity Analysis**")
-                st.write(summary["complexity"]["text"])
-                for values in summary["complexity"]["files"][:5]:
-                    st.write(
-                        f"{values['name']}: {values.get('functions', '—')} functions, "
-                        f"{values.get('branches', '—')} decision points, {values.get('loops', '—')} loops"
-                    )
-
-        with summary_columns[1]:
-            with card("summary-risk"):
-                st.markdown("**Review Priority**")
-                st.write(summary["risk"]["text"])
-                st.write(summary["risk"]["recommendation"])
-
-        with summary_columns[0]:
-            with card("summary-llm"):
-                st.markdown("**Optional LLM Requirement Review**")
-                st.write(summary["llm"]["text"])
-                for review in summary["llm"]["reviews"]:
-                    st.write(review["name"])
-                    if review["summary"]:
-                        st.write(review["summary"])
-                    if review["adherence_score"] is not None:
-                        st.caption(f"Requirement adherence: {review['adherence_score']}/100")
-                    for issue in review["issues"]:
-                        st.write(f"Finding: {issue}")
-                    for hint in review["hints"]:
-                        st.write(f"Suggestion: {hint}")
-
-        with summary_columns[1]:
-            with card("summary-ai-likelihood"):
-                st.markdown("**AI-Writing Likelihood**")
-                st.write(f"Assessment: {summary['ai_likelihood']['assessment']}")
-                st.write(summary["ai_likelihood"]["explanation"])
-                if summary["ai_likelihood"]["signals"]:
-                    st.caption("Available style signals (not AI-detection signals)")
-                    for signal in summary["ai_likelihood"]["signals"]:
-                        st.write(f"• {signal}")
-                st.warning(summary["ai_likelihood"]["disclaimer"])
-
-        st.markdown("**What should a reviewer take away?**")
-        conclusion = summary["conclusion"]
-        st.write(f"Structural similarity: {conclusion['structural_similarity']}.")
-        st.write(f"Token patterns: {conclusion['token_patterns']}.")
-        st.write(
-            "Matching code fragments: "
-            + (str(conclusion["matching_fragments"]) if conclusion["matching_fragments"] is not None else "Unavailable")
-            + "."
-        )
-        st.write(f"Coding-style similarity: {conclusion['coding_style_similarity']}.")
-        st.write(f"AI-writing indicators: {conclusion['ai_indicators']}.")
-        st.write(f"Review recommendation: {conclusion['review_recommendation']}")
 
 
 
@@ -1393,29 +1147,16 @@ def render_upload():
 
                     if not name.lower().endswith(ext): name+=ext
 
-                    from utils.file_handler import validate_filename
-                    filename_ok, filename_error = validate_filename(name)
-                    if not filename_ok:
-                        st.error(filename_error)
+                    raw=pasted.encode("utf-8")
+
+                    from utils.file_handler import _make_record
+
+                    rec=_make_record(name,raw,pasted,"Pasted UTF-8",paste_lang)
+
+                    if add_record(rec):
+                        st.success(f"Added {name}.")
                     else:
-                        raw=pasted.encode("utf-8")
-                        limit_error = validate_source_limits(pasted)
-                        decoded_ok, _, decode_error = decode_source(raw)
-                        if len(raw) > MAX_FILE_SIZE:
-                            st.error(f"Pasted source exceeds the {MAX_FILE_SIZE // (1024 * 1024)} MB limit.")
-                        elif not decoded_ok:
-                            st.error(decode_error)
-                        elif limit_error:
-                            st.error(limit_error)
-                        else:
-                            from utils.file_handler import _make_record
-
-                            rec=_make_record(name,raw,pasted,"Pasted UTF-8",paste_lang)
-
-                            if add_record(rec):
-                                st.success(f"Added {name}.")
-                            else:
-                                st.info(f"{name} has the same content as a file already in your workspace. No duplicate was added.")
+                        st.info(f"{name} has the same content as a file already in your workspace. No duplicate was added.")
 
                 else:
 
@@ -1460,10 +1201,6 @@ def render_upload():
             elif invalid:
                 st.warning("No files were added. " + message)
 
-            for item in valid:
-                if item.get("validation_note"):
-                    st.info(f"{item['name']}: {item['validation_note']}")
-
     if st.session_state.invalid_files:
 
         with st.expander(f"Rejected files ({len(st.session_state.invalid_files)})",expanded=True):
@@ -1491,79 +1228,20 @@ def render_upload():
 
         with card("workspace-preview"):
             with st.expander("Review workspace files",expanded=False):
-                record_by_id = {r["id"]: r for r in records}
-                record_ids = list(record_by_id)
-                header = st.columns([4.2, 1.25, .65, .9, 1.1, .65])
-                for column, label in zip(header, ("File", "Language", "Lines", "Size KB", "Analyzed", "Actions")):
-                    column.markdown(f"**{label}**")
-                delete_candidate = st.session_state.get("workspace_delete_candidate")
-                delete_location = st.session_state.get("workspace_delete_confirmation_location")
-                for record in records:
-                    row = st.columns([4.2, 1.25, .65, .9, 1.1, .65])
-                    row[0].text(str(record["name"]))
-                    row[1].text(str(record["language"]))
-                    row[2].text(f'{record["line_count"]:,}')
-                    row[3].text(f'{record["size"] / 1024:.1f}')
-                    row[4].text("Yes" if record["id"] in st.session_state.analysis_results else "No")
-                    with row[5]:
-                        with st.container(key=f"workspace-row-delete-{record['id']}"):
-                            if st.button(
-                                "🗑", key=f"workspace_row_delete_{record['id']}",
-                                help="Delete this file", use_container_width=True,
-                            ):
-                                st.session_state["workspace_delete_candidate"] = record["id"]
-                                st.session_state["workspace_delete_confirmation_location"] = "row"
-                                st.rerun()
-                    if delete_candidate == record["id"] and delete_location == "row":
-                        st.warning("Delete this workspace file? Its stored analysis and comparison evidence will also be removed.")
-                        st.code(str(record["name"]))
-                        confirm_col, cancel_col, _ = st.columns([1.1, 1, 4])
-                        if confirm_col.button("Confirm delete", key=f"workspace_row_delete_confirm_{record['id']}"):
-                            delete_workspace_file(record["id"])
-                            st.rerun()
-                        if cancel_col.button("Cancel", key=f"workspace_row_delete_cancel_{record['id']}"):
-                            st.session_state.pop("workspace_delete_candidate", None)
-                            st.session_state.pop("workspace_delete_confirmation_location", None)
-                            st.rerun()
-                    st.markdown('<hr class="workspace-file-row-divider">', unsafe_allow_html=True)
 
-                if st.session_state.get("workspace_preview_id") not in record_by_id:
-                    st.session_state["workspace_preview_id"] = record_ids[0]
-                sel=st.selectbox("Preview source",options=record_ids,key="workspace_preview_id",
-                                 format_func=lambda x:f"{record_by_id[x]['name']} · {record_by_id[x]['language']} · {record_by_id[x]['size']:,} bytes")
+                render_html_table([{"File":r["name"],"Language":r["language"],"Lines":r["line_count"],"Size KB":round(r["size"]/1024,1),"Analyzed":r["id"] in st.session_state.analysis_results} for r in records])
+
+                sel=st.selectbox("Preview source",options=[r["id"] for r in records],format_func=lambda x:next(r["name"] for r in records if r["id"]==x))
 
                 item=next(r for r in records if r["id"]==sel)
 
                 st.code(item["content"],language={"Python":"python","JavaScript":"javascript","C":"c"}[item["language"]],line_numbers=True)
 
-                d1,d2,d3=st.columns(3)
+                d1,d2=st.columns(2)
 
                 d1.download_button("Download selected file",item["content"],file_name=item["name"],mime="text/plain",use_container_width=True)
 
                 d2.download_button("Download source ZIP",create_source_archive(records),file_name="code-auditor-submissions.zip",mime="application/zip",use_container_width=True)
-
-                if d3.button("Delete selected file", key="delete_workspace_file_request", use_container_width=True):
-                    st.session_state["workspace_delete_candidate"] = sel
-                    st.session_state["workspace_delete_confirmation_location"] = "preview"
-                    st.rerun()
-
-                candidate_id = st.session_state.get("workspace_delete_candidate")
-                if candidate_id in record_by_id and st.session_state.get("workspace_delete_confirmation_location") == "preview":
-                    candidate = record_by_id[candidate_id]
-                    st.warning(f"Delete this selected file ({candidate['language']}, {candidate['size']:,} bytes)? Its saved results and pairwise evidence will also be removed.")
-                    st.code(candidate["name"])
-                    confirm_col, cancel_col, _ = st.columns([1.2, 1, 4])
-                    if confirm_col.button("Confirm file deletion", key="confirm_workspace_file_delete"):
-                        delete_workspace_file(candidate_id)
-                        st.session_state.pop("workspace_delete_candidate", None)
-                        st.rerun()
-                    if cancel_col.button("Cancel", key="cancel_workspace_file_delete"):
-                        st.session_state.pop("workspace_delete_candidate", None)
-                        st.session_state.pop("workspace_delete_confirmation_location", None)
-                        st.rerun()
-                elif candidate_id and st.session_state.get("workspace_delete_confirmation_location") == "preview":
-                    st.session_state.pop("workspace_delete_candidate", None)
-                    st.session_state.pop("workspace_delete_confirmation_location", None)
 
         st.divider()
 
@@ -1592,213 +1270,30 @@ def render_upload():
                     st.session_state["analysis_running"] = False
                     st.session_state["navigate_to"] = "Overview"
                     st.rerun()
-                except Exception:
-                    logger.exception("Analysis failed from Upload & Analyze")
+                except Exception as exc:
                     st.session_state["analysis_running"] = False
-                    st.error("Analysis could not be completed. Check the selected files and try again.")
+                    st.error(f"Analysis could not be completed: {type(exc).__name__}: {exc}")
 
-        if st.button("Clear entire workspace", key="request_clear_workspace"):
-            st.session_state["confirm_clear_workspace"] = True
+        if st.button("Clear all submissions and results"):
+
+            st.session_state.uploaded_files=[]
+
+            st.session_state.analysis_results={}
+
+            st.session_state.comparisons=[]
+
+            st.session_state.fragment_comparisons=[]
+
+            st.session_state.invalid_files=[]
+
+            st.session_state.upload_version+=1
+
             st.rerun()
-
-        if st.session_state.get("confirm_clear_workspace"):
-            st.warning(f"This will permanently remove all {len(records)} workspace file(s) and their analysis results.")
-            clear_col, cancel_col = st.columns([1.3, 1])
-            if clear_col.button("Confirm clear workspace", key="confirm_clear_workspace_button", type="primary"):
-                clear_workspace()
-                st.session_state.pop("confirm_clear_workspace", None)
-                st.rerun()
-            if cancel_col.button("Cancel", key="cancel_clear_workspace"):
-                st.session_state.pop("confirm_clear_workspace", None)
-                st.rerun()
 
     else:
 
         st.info("Workspace is empty. Paste a code sample or upload one or more files.")
 
-
-
-def _select_comparison_match(index):
-    st.session_state["comparison_viewer_fragment"] = index
-
-
-@st.fragment
-def render_comparison_viewer(records):
-    """Render a read-only source comparison using already stored analysis evidence."""
-    st.markdown('<div class="section-heading">Side-by-side comparison viewer</div>', unsafe_allow_html=True)
-    pairs = compatible_record_pairs(records)
-    if not pairs:
-        st.caption("Add at least two submissions with source code in the same language to compare them.")
-        return
-
-    by_id = {item["id"]: item for item in records}
-    first_id, second_id = pairs[0]
-    first_ids = list(dict.fromkeys(pair[0] for pair in pairs))
-    left, right = st.columns(2)
-    with left:
-        file_a_id = st.selectbox(
-            "Submission A", options=first_ids, key="comparison_viewer_file_a",
-            format_func=lambda item_id: by_id[item_id]["name"],
-        )
-    candidates = [b_id for a_id, b_id in pairs if a_id == file_a_id]
-    if not candidates:
-        candidates = [b_id for a_id, b_id in pairs if b_id == file_a_id]
-    if not candidates:
-        file_a_id = first_id
-        candidates = [second_id]
-    if st.session_state.get("comparison_viewer_file_b") not in candidates:
-        st.session_state["comparison_viewer_file_b"] = candidates[0]
-    with right:
-        file_b_id = st.selectbox(
-            "Submission B", options=candidates, key="comparison_viewer_file_b",
-            format_func=lambda item_id: by_id[item_id]["name"],
-        )
-
-    record_a, record_b = by_id[file_a_id], by_id[file_b_id]
-    st.caption(f"{record_a['language']} · source shown as submitted · scores below are stored analysis results")
-    stored_pair = next((item for item in st.session_state.get("comparisons", [])
-                        if {item.get("file_a_id"), item.get("file_b_id")} == {file_a_id, file_b_id}), None)
-    if stored_pair:
-        metrics = st.columns(3)
-        metrics[0].metric("Whole-file V1", f"{stored_pair.get('similarity_v1', stored_pair.get('similarity', '—'))}%")
-        metrics[1].metric("Whole-file V2", f"{stored_pair.get('similarity_v2', '—')}%")
-        metrics[2].metric("Whole-file V3", f"{stored_pair.get('similarity_v3', '—')}%")
-
-    fragment_matches = orient_fragment_matches(
-        st.session_state.get("fragment_comparisons", []), file_a_id, file_b_id
-    )
-    modes = ["Side-by-side diff", "Fragment evidence", "Full source"]
-    mode = st.radio("View", modes, horizontal=True, key="comparison_viewer_mode")
-    word_wrap = st.toggle("Word wrap", value=True, key="comparison_viewer_word_wrap")
-    diff_rows = None
-    if mode == "Side-by-side diff":
-        cache = st.session_state.setdefault("_comparison_viewer_diff_cache", {})
-        diff_rows = cached_line_diff(cache, record_a, record_b)
-        if diff_rows is None:
-            st.info("This pair is too large for line diff. Full source remains available in bounded windows.")
-
-    selected_index = 0
-    selected = None
-    if mode == "Fragment evidence":
-        if not fragment_matches:
-            st.info("No stored fragment matches exist for this pair. Fragment scores are never recalculated here.")
-        else:
-            key = "comparison_viewer_fragment"
-            if st.session_state.get(key, 0) >= len(fragment_matches):
-                st.session_state[key] = len(fragment_matches) - 1
-            selected_index = st.selectbox(
-                "Fragment match", range(len(fragment_matches)),
-                format_func=lambda i: f"Match {i + 1} of {len(fragment_matches)} · "
-                f"{fragment_matches[i].get('fragment_a', {}).get('name', 'Fragment')} ↔ "
-                f"{fragment_matches[i].get('fragment_b', {}).get('name', 'Fragment')}",
-                key=key,
-            )
-            match = fragment_matches[selected_index]
-            selected_ranges = selected_fragment_ranges(
-                fragment_matches, selected_index,
-                len(source_lines(record_a["content"])), len(source_lines(record_b["content"])),
-            )
-            nav1, nav2, nav3 = st.columns([1, 1, 4])
-            with nav1:
-                st.button(
-                    "Previous", disabled=selected_index == 0, key="comparison_fragment_prev",
-                    on_click=_select_comparison_match,
-                    args=(step_match_index(selected_index, len(fragment_matches), -1),),
-                )
-            with nav2:
-                st.button(
-                    "Next", disabled=selected_index >= len(fragment_matches) - 1, key="comparison_fragment_next",
-                    on_click=_select_comparison_match,
-                    args=(step_match_index(selected_index, len(fragment_matches), 1),),
-                )
-            fragment_a, fragment_b = match.get("fragment_a", {}), match.get("fragment_b", {})
-            if selected_ranges:
-                range_a, range_b = selected_ranges
-                st.markdown(
-                    f"**Match {selected_index + 1} of {len(fragment_matches)}** · "
-                    f"Submission A: `{html.escape(str(fragment_a.get('name', 'Fragment')))}` "
-                    f"lines {range_a[0]}–{range_a[1]} · "
-                    f"Submission B: `{html.escape(str(fragment_b.get('name', 'Fragment')))}` "
-                    f"lines {range_b[0]}–{range_b[1]}"
-                )
-                selected = (match, range_a, range_b)
-            else:
-                st.warning("This stored match has a missing or invalid source range; no source lines are highlighted.")
-            score_a = match.get("similarity_v1_raw", "—")
-            score_b = match.get("similarity_v4", "—")
-            st.caption(f"Stored fragment V1 raw: {score_a}% · Stored fragment V4 (experimental): {score_b}%")
-            st.caption("Stored evidence only; these values are not recalculated or combined here.")
-
-    if mode in {"Full source", "Fragment evidence"} or diff_rows is None:
-        if mode == "Side-by-side diff" and diff_rows is None:
-            st.caption("Showing source instead of a diff because this pair exceeds the diff size limit.")
-        source_a, source_b = source_lines(record_a["content"]), source_lines(record_b["content"])
-        page_size = 240
-        max_pages_a = max(1, (len(source_a) + page_size - 1) // page_size)
-        max_pages_b = max(1, (len(source_b) + page_size - 1) // page_size)
-        fragment_a_lines, fragment_b_lines = set(), set()
-        selected_a_lines, selected_b_lines = set(), set()
-        if selected:
-            _, range_a, range_b = selected
-            selected_a_lines.update(range(range_a[0], range_a[1] + 1))
-            selected_b_lines.update(range(range_b[0], range_b[1] + 1))
-            selection_token = (file_a_id, file_b_id, selected_index)
-            if st.session_state.get("comparison_source_anchor") != selection_token:
-                st.session_state["comparison_source_page_a"] = max(1, min(max_pages_a, (range_a[0] - 1) // page_size + 1))
-                st.session_state["comparison_source_page_b"] = max(1, min(max_pages_b, (range_b[0] - 1) // page_size + 1))
-                st.session_state["comparison_source_anchor"] = selection_token
-        if st.session_state.get("comparison_source_page_a", 1) > max_pages_a:
-            st.session_state["comparison_source_page_a"] = max_pages_a
-        if st.session_state.get("comparison_source_page_b", 1) > max_pages_b:
-            st.session_state["comparison_source_page_b"] = max_pages_b
-        page_a_col, page_b_col = st.columns(2)
-        with page_a_col:
-            page_a = st.number_input("Submission A source page", min_value=1, max_value=max_pages_a,
-                                     value=1, step=1, key="comparison_source_page_a")
-        with page_b_col:
-            page_b = st.number_input("Submission B source page", min_value=1, max_value=max_pages_b,
-                                     value=1, step=1, key="comparison_source_page_b")
-        start_a, start_b = (page_a - 1) * page_size, (page_b - 1) * page_size
-        rows_a = [{"a_line": i + 1, "a_text": line, "a_status": "unchanged"} for i, line in enumerate(source_a[start_a:start_a + page_size], start_a)]
-        rows_b = [{"b_line": i + 1, "b_text": line, "b_status": "unchanged"} for i, line in enumerate(source_b[start_b:start_b + page_size], start_b)]
-        code_a, code_b = st.columns(2)
-        with code_a:
-            st.markdown(f"**{html.escape(record_a['name'])}**", unsafe_allow_html=True)
-            st.markdown(render_code_rows(rows_a, "a", record_a["language"], fragment_a_lines, selected_a_lines, word_wrap), unsafe_allow_html=True)
-        with code_b:
-            st.markdown(f"**{html.escape(record_b['name'])}**", unsafe_allow_html=True)
-            st.markdown(render_code_rows(rows_b, "b", record_b["language"], fragment_b_lines, selected_b_lines, word_wrap), unsafe_allow_html=True)
-        return
-
-    fragment_a_lines, fragment_b_lines = set(), set()
-    selected_a_lines, selected_b_lines = set(), set()
-    if selected:
-        match, a_range, b_range = selected
-        selected_a_lines.update(range(a_range[0], a_range[1] + 1))
-        selected_b_lines.update(range(b_range[0], b_range[1] + 1))
-    st.markdown('<div class="comparison-legend"><span><i class="legend-added"></i>Added</span><span><i class="legend-removed"></i>Removed</span><span><i class="legend-changed"></i>Changed</span><span><i class="legend-unchanged"></i>Unchanged</span><span><i class="legend-fragment"></i>Fragment match</span></div>', unsafe_allow_html=True)
-    diff_page_size = 240
-    max_diff_pages = max(1, (len(diff_rows) + diff_page_size - 1) // diff_page_size)
-    if selected:
-        target = fragment_diff_row(diff_rows, "a", selected[1][0])
-        default_page = min(max_diff_pages, (target or 0) // diff_page_size + 1)
-    else:
-        default_page = 1
-    if selected and st.session_state.get("comparison_viewer_diff_page", default_page) != default_page:
-        st.session_state["comparison_viewer_diff_page"] = default_page
-    if st.session_state.get("comparison_viewer_diff_page", default_page) > max_diff_pages:
-        st.session_state["comparison_viewer_diff_page"] = max_diff_pages
-    diff_page = st.number_input("Diff page", min_value=1, max_value=max_diff_pages, value=default_page,
-                                step=1, key="comparison_viewer_diff_page")
-    row_start = (diff_page - 1) * diff_page_size
-    diff_rows = diff_rows[row_start:row_start + diff_page_size]
-    code_a, code_b = st.columns(2)
-    with code_a:
-        st.markdown(f"**{html.escape(record_a['name'])}**", unsafe_allow_html=True)
-        st.markdown(render_code_rows(diff_rows, "a", record_a["language"], fragment_a_lines, selected_a_lines, word_wrap), unsafe_allow_html=True)
-    with code_b:
-        st.markdown(f"**{html.escape(record_b['name'])}**", unsafe_allow_html=True)
-        st.markdown(render_code_rows(diff_rows, "b", record_b["language"], fragment_b_lines, selected_b_lines, word_wrap), unsafe_allow_html=True)
 
 
 def render_results():
@@ -1830,10 +1325,9 @@ def render_results():
                 st.session_state["analysis_running"] = False
                 st.session_state["navigate_to"] = "Overview"
                 st.rerun()
-            except Exception:
-                logger.exception("Analysis failed from Audit Results")
+            except Exception as exc:
                 st.session_state["analysis_running"] = False
-                st.error("Analysis could not be completed. Check the selected files and try again.")
+                st.error(f"Analysis could not be completed: {type(exc).__name__}: {exc}")
 
         return
 
@@ -1858,9 +1352,6 @@ def render_results():
                         "Review priority":res["risk"]["review_score"]})
 
     render_html_table(summary)
-
-    with card("comparison-viewer"):
-        render_comparison_viewer(records)
 
     result_ids = [r["id"] for r in records if r["id"] in results]
     if st.session_state.get("selected_result_id") not in result_ids:
@@ -2099,9 +1590,9 @@ def render_results():
 
         st.download_button("⇩ Download PDF audit report",data=pdf,file_name="student-code-integrity-audit.pdf",mime="application/pdf",type="primary")
 
-    except Exception:
-        logger.exception("PDF report generation failed")
-        st.error("Could not generate the PDF report. Please try again.")
+    except Exception as exc:
+
+        st.error(f"Could not generate PDF report: {exc}")
 
 
 
